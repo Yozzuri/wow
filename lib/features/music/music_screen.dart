@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../../core/ai/ai_settings.dart';
@@ -383,11 +384,13 @@ class _MusicScreenState extends ConsumerState<MusicScreen>
   }
 
   bool _isVisible() {
-    if (ref.read(currentTabIndexProvider) != _practiceTabIndex) {
-      return false;
+    try {
+      final path = GoRouterState.of(context).uri.path;
+      return path == '/practice/music';
+    } catch (_) {
+      // Fall back to the active tab when the router state is unavailable.
+      return ref.read(currentTabIndexProvider) == _practiceTabIndex;
     }
-    final location = ModalRoute.of(context)?.settings.name ?? '';
-    return location.endsWith('/music');
   }
 
   void _updateVisibility({bool force = false}) {
