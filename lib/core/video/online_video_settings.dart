@@ -55,11 +55,13 @@ class OnlineVideoSettings {
     this.cdnLineId = 'auto',
     this.cacheBeforePlay = false,
     this.transcriptionModel = 'whisper-1',
+    this.transcriptionProvider = 'openai',
   });
 
   final String cdnLineId;
   final bool cacheBeforePlay;
   final String transcriptionModel;
+  final String transcriptionProvider;
 
   OnlineCdnLine get cdnLine => onlineCdnLineFor(cdnLineId);
   String? get cdnHost => cdnLine.host;
@@ -68,16 +70,19 @@ class OnlineVideoSettings {
     String? cdnLineId,
     bool? cacheBeforePlay,
     String? transcriptionModel,
+    String? transcriptionProvider,
   }) => OnlineVideoSettings(
     cdnLineId: cdnLineId ?? this.cdnLineId,
     cacheBeforePlay: cacheBeforePlay ?? this.cacheBeforePlay,
     transcriptionModel: transcriptionModel ?? this.transcriptionModel,
+    transcriptionProvider: transcriptionProvider ?? this.transcriptionProvider,
   );
 
   Map<String, dynamic> toJson() => {
     'cdnLineId': cdnLineId,
     'cacheBeforePlay': cacheBeforePlay,
     'transcriptionModel': transcriptionModel,
+    'transcriptionProvider': transcriptionProvider,
   };
 
   factory OnlineVideoSettings.fromJson(Map<String, dynamic> json) =>
@@ -86,6 +91,8 @@ class OnlineVideoSettings {
         cacheBeforePlay: json['cacheBeforePlay'] as bool? ?? false,
         transcriptionModel:
             json['transcriptionModel'] as String? ?? 'whisper-1',
+        transcriptionProvider:
+            json['transcriptionProvider'] as String? ?? 'openai',
       );
 }
 

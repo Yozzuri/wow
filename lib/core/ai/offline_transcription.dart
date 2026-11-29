@@ -20,6 +20,8 @@ class OfflineTranscriptionException implements Exception {
   String toString() => message;
 }
 
+enum OfflineAsrEngine { automatic, whisper }
+
 class OfflineModelManager {
   const OfflineModelManager();
 
@@ -27,6 +29,7 @@ class OfflineModelManager {
     'en': 70898967,
     'zh': 68292271,
     'ja': 72114806,
+    'whisper': 103609903,
   };
 
   static const _voskModels = <String, ({String name, String url, int size})>{
@@ -48,6 +51,14 @@ class OfflineModelManager {
     (name: 'encoder_model.ort', size: 13238184),
     (name: 'decoder_model_merged.ort', size: 58327272),
     (name: 'tokens.txt', size: 549350),
+  ];
+
+  static const _whisperBase =
+      'https://huggingface.co/csukuangfj/sherpa-onnx-whisper-tiny/resolve/main';
+  static const _whisperFiles = <({String name, int size})>[
+    (name: 'tiny-encoder.int8.onnx', size: 12937772),
+    (name: 'tiny-decoder.int8.onnx', size: 89855401),
+    (name: 'tiny-tokens.txt', size: 816730),
   ];
 
   Future<Directory> _modelsRoot() async {
@@ -152,6 +163,9 @@ class OfflineModelManager {
 
   Future<int> storedBytes(String language) async {
     final root = await _modelsRoot();
+    if (language == 'whisper') {
+      return _directoryBytes(Directory('${root.path}/whisper-tiny-int8'));
+    }
     if (language == 'ja') {
       return _directoryBytes(Directory('${root.path}/moonshine-tiny-ja'));
     }
@@ -193,6 +207,57 @@ class OfflineModelManager {
       }
     }
     return total;
+  }
+
+  Future<Directory> ensureWhisperTiny({
+    void Function(String message, double? progress)? onProgress,
+  }) async {
+    final root = await _modelsRoot();
+    final target = Directory('${root.path}/whisper-tiny-int8');
+    if (!await target.exists()) {
+      await target.create(recursive: true);
+    }
+    final total = _whisperFiles.fold<int>(0, (sum, file) => sum + file.size);
+    var baseReceived = 0;
+    for (final file in _whisperFiles) {
+      final destination = File('${target.path}/${file.name}');
+      final existing = await destination.exists() ? await destination.length() : 0;
+      if (existing == file.size) {
+        baseReceived += file.size;
+        continue;
+      }
+      final currentBase = baseReceived;
+      await _download(
+        Uri.parse('$_whisperBase/${file.name}'),
+        destination,
+        onProgress: (received, size) => onProgress?.call(
+          '下载 Whisper ${file.name}…',
+          total > 0 ? (currentBase + received) / total : null,
+        ),
+      );
+      baseReceived += file.size;
+    }
+    return target;
+  }
+
+  Future<bool> isWhisperReady() async {
+    final root = await _modelsRoot();
+    final dir = Directory('${root.path}/whisper-tiny-int8');
+    for (final file in _whisperFiles) {
+      final current = File('${dir.path}/${file.name}');
+      if (!await current.exists() || await current.length() != file.size) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> deleteWhisperModel() async {
+    final root = await _modelsRoot();
+    final dir = Directory('${root.path}/whisper-tiny-int8');
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
+    }
   }
 
   Future<void> _download(
@@ -259,10 +324,23 @@ class OfflineTranscriptionService {
   static const _models = OfflineModelManager();
   static Future<void>? _sherpaInitialization;
 
+  Future<String> decodeToWav(String inputPath) async {
+    final temp = await getTemporaryDirectory();
+    final wav = File(
+      '${temp.path}/decode_${DateTime.now().millisecondsSinceEpoch}.wav',
+    );
+    await _channel.invokeMethod<String>('decodeToWav', {
+      'inputPath': inputPath,
+      'outputPath': wav.path,
+    });
+    return wav.path;
+  }
+
   Future<ContentDocument> transcribe({
     required String mediaPath,
     required String language,
     required String title,
+    OfflineAsrEngine engine = OfflineAsrEngine.automatic,
     void Function(String message, double? progress)? onProgress,
   }) async {
     final file = File(mediaPath);
@@ -275,13 +353,18 @@ class OfflineTranscriptionService {
     );
     String modelPath;
     Directory? moonshinePath;
-    var engine = 'Vosk';
-    if (language == 'en' || language == 'zh') {
+    Directory? whisperPath;
+    var engineName = 'Vosk';
+    if (engine == OfflineAsrEngine.whisper) {
+      whisperPath = await _models.ensureWhisperTiny(onProgress: onProgress);
+      modelPath = whisperPath.path;
+      engineName = 'Whisper Tiny';
+    } else if (language == 'en' || language == 'zh') {
       modelPath = await _models.ensureVoskModel(language, onProgress: onProgress);
     } else if (language == 'ja') {
       moonshinePath = await _models.ensureMoonshineJa(onProgress: onProgress);
       modelPath = moonshinePath.path;
-      engine = 'Moonshine';
+      engineName = 'Moonshine';
     } else {
       throw OfflineTranscriptionException('离线识别暂只支持英语、中文、日语');
     }
@@ -292,7 +375,9 @@ class OfflineTranscriptionService {
         'outputPath': wav.path,
       });
       onProgress?.call('语音识别中…', null);
-      final segments = language == 'ja'
+      final segments = whisperPath != null
+          ? await _transcribeWhisper(whisperPath, wav.path, language)
+          : language == 'ja'
           ? await _transcribeMoonshine(moonshinePath!, wav.path)
           : await _transcribeVosk(modelPath, wav.path, language);
       if (segments.isEmpty) {
@@ -301,7 +386,7 @@ class OfflineTranscriptionService {
       return ContentDocument(
         meta: ContentMeta(
           title: title,
-          source: '离线听写 · $engine',
+          source: '离线听写 · $engineName',
           language: language,
           durationMs: segments.last.endMs,
         ),
@@ -440,7 +525,72 @@ class OfflineTranscriptionService {
     }
   }
 
+  Future<List<ContentSegment>> _transcribeWhisper(
+    Directory modelDir,
+    String wavPath,
+    String language,
+  ) async {
+    await (_sherpaInitialization ??= sherpa.initBindingsAsync());
+    final recognizer = sherpa.OfflineRecognizer(
+      sherpa.OfflineRecognizerConfig(
+        model: sherpa.OfflineModelConfig(
+          whisper: sherpa.OfflineWhisperModelConfig(
+            encoder: '${modelDir.path}/tiny-encoder.int8.onnx',
+            decoder: '${modelDir.path}/tiny-decoder.int8.onnx',
+            language: language,
+            task: 'transcribe',
+          ),
+          tokens: '${modelDir.path}/tiny-tokens.txt',
+          numThreads: 1,
+          debug: false,
+        ),
+      ),
+    );
+    try {
+      final wave = sherpa.readWave(wavPath);
+      const chunkSeconds = 20;
+      final chunkSize = wave.sampleRate * chunkSeconds;
+      final segments = <ContentSegment>[];
+      var offset = 0;
+      while (offset < wave.samples.length) {
+        final end = (offset + chunkSize).clamp(0, wave.samples.length);
+        final stream = recognizer.createStream();
+        try {
+          stream.acceptWaveform(
+            samples: Float32List.sublistView(wave.samples, offset, end),
+            sampleRate: wave.sampleRate,
+          );
+          recognizer.decode(stream);
+          final text = recognizer.getResult(stream).text.trim();
+          if (text.isNotEmpty) {
+            _appendTextSegments(
+              segments,
+              text,
+              (offset / wave.sampleRate * 1000).round(),
+              (end / wave.sampleRate * 1000).round(),
+            );
+          }
+        } finally {
+          stream.free();
+        }
+        offset = end;
+      }
+      return segments;
+    } finally {
+      recognizer.free();
+    }
+  }
+
   void _appendJapaneseSegments(
+    List<ContentSegment> segments,
+    String text,
+    int startMs,
+    int endMs,
+  ) {
+    _appendTextSegments(segments, text, startMs, endMs);
+  }
+
+  void _appendTextSegments(
     List<ContentSegment> segments,
     String text,
     int startMs,

@@ -46,6 +46,7 @@ class _OfflineModelsSectionState extends State<OfflineModelsSection> {
     (code: 'en', title: '英语', engine: 'Vosk small en-us'),
     (code: 'zh', title: '中文', engine: 'Vosk small cn'),
     (code: 'ja', title: '日语', engine: 'Moonshine Tiny JA'),
+    (code: 'whisper', title: 'Whisper Tiny', engine: '英/中/日 int8'),
   ];
 
   final Map<String, _OfflineStatus> _statuses = {
@@ -63,7 +64,9 @@ class _OfflineModelsSectionState extends State<OfflineModelsSection> {
   Future<void> _load() async {
     final next = <String, _OfflineStatus>{};
     for (final model in _models) {
-      final ready = model.code == 'ja'
+      final ready = model.code == 'whisper'
+          ? await _manager.isWhisperReady()
+          : model.code == 'ja'
           ? await _manager.isMoonshineReady()
           : await _manager.isVoskModelReady(model.code);
       final bytes = await _manager.storedBytes(model.code);
@@ -94,7 +97,21 @@ class _OfflineModelsSectionState extends State<OfflineModelsSection> {
           );
     });
     try {
-      if (code == 'ja') {
+      if (code == 'whisper') {
+        await _manager.ensureWhisperTiny(
+          onProgress: (message, progress) {
+            if (!mounted) {
+              return;
+            }
+            setState(() {
+              _statuses[code] = _statuses[code]!.copyWith(
+                progress: progress,
+                message: message,
+              );
+            });
+          },
+        );
+      } else if (code == 'ja') {
         await _manager.ensureMoonshineJa(
           onProgress: (message, progress) {
             if (!mounted) {
@@ -166,7 +183,9 @@ class _OfflineModelsSectionState extends State<OfflineModelsSection> {
     if (confirmed != true) {
       return;
     }
-    if (code == 'ja') {
+    if (code == 'whisper') {
+      await _manager.deleteWhisperModel();
+    } else if (code == 'ja') {
       await _manager.deleteMoonshineModel();
     } else {
       await _manager.deleteVoskModel(code);

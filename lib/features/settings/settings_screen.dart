@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ai/ai_client.dart';
 import '../../core/ai/ai_settings.dart';
+import '../../core/ai/transcription_credentials.dart';
 import '../../core/appearance/appearance_settings.dart';
 import '../../core/text/tokenizer_settings.dart';
 import '../../core/video/online_video_settings.dart';
@@ -98,43 +99,108 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  Future<void> _editTranscriptionModel() async {
+  Future<void> _editTranscriptionSettings() async {
     final settings = ref.read(onlineVideoSettingsProvider);
-    final controller = TextEditingController(
+    final credentials = await ref
+        .read(transcriptionCredentialsStoreProvider)
+        .load();
+    final modelController = TextEditingController(
       text: settings.transcriptionModel,
     );
-    final result = await showDialog<String>(
+    final appIdController = TextEditingController(text: credentials.appId);
+    final apiKeyController = TextEditingController(text: credentials.apiKey);
+    final secretController = TextEditingController(
+      text: credentials.apiSecret,
+    );
+    var provider = settings.transcriptionProvider;
+    final saved = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('语音转写模型'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: '模型名',
-            hintText: 'whisper-1',
-            helperText: '需要接口支持 /audio/transcriptions',
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('语音转写'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: provider,
+                  decoration: const InputDecoration(labelText: '服务商'),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'openai',
+                      child: Text('OpenAI 兼容'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'iflytek',
+                      child: Text('讯飞听写'),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setDialogState(() => provider = value);
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                if (provider == 'openai')
+                  TextField(
+                    controller: modelController,
+                    decoration: const InputDecoration(labelText: '模型'),
+                  )
+                else ...[
+                  TextField(
+                    controller: appIdController,
+                    decoration: const InputDecoration(labelText: 'AppID'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: apiKeyController,
+                    decoration: const InputDecoration(labelText: 'APIKey'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: secretController,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'APISecret'),
+                  ),
+                ],
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('保存'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('保存'),
-          ),
-        ],
       ),
     );
-    controller.dispose();
-    if (result == null || result.isEmpty) {
-      return;
+    if (saved == true) {
+      await ref.read(onlineVideoSettingsProvider.notifier).update(
+        settings.copyWith(
+          transcriptionProvider: provider,
+          transcriptionModel: modelController.text.trim().isEmpty
+              ? 'whisper-1'
+              : modelController.text.trim(),
+        ),
+      );
+      await ref.read(transcriptionCredentialsStoreProvider).save(
+        IflytekCredentials(
+          appId: appIdController.text.trim(),
+          apiKey: apiKeyController.text.trim(),
+          apiSecret: secretController.text.trim(),
+        ),
+      );
     }
-    await ref
-        .read(onlineVideoSettingsProvider.notifier)
-        .update(settings.copyWith(transcriptionModel: result));
+    modelController.dispose();
+    appIdController.dispose();
+    apiKeyController.dispose();
+    secretController.dispose();
   }
 
   Future<void> _pickBackground() async {
@@ -326,10 +392,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.graphic_eq),
-                  title: const Text('语音转写模型'),
-                  subtitle: Text(onlineVideo.transcriptionModel),
+                  title: const Text('语音转写'),
+                  subtitle: Text(
+                    onlineVideo.transcriptionProvider == 'iflytek'
+                        ? '讯飞听写'
+                        : onlineVideo.transcriptionModel,
+                  ),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: _editTranscriptionModel,
+                  onTap: _editTranscriptionSettings,
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -473,7 +543,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.info_outline),
                   title: const Text('LangLearn'),
-                  subtitle: const Text('版本 0.18.3'),
+                  subtitle: const Text('版本 0.19.0'),
                 ),
               ],
             ),

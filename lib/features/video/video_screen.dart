@@ -11,8 +11,10 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/ai/ai_settings.dart';
+import '../../core/ai/iflytek_transcription.dart';
 import '../../core/ai/offline_transcription.dart';
 import '../../core/ai/subtitle_analyzer.dart';
+import '../../core/ai/transcription_credentials.dart';
 import '../../core/ai/subtitle_correction.dart';
 import '../../core/subtitle/ai_segmentation.dart';
 import '../../core/subtitle/generated_subtitle_cache.dart';
@@ -389,37 +391,58 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
     }
   }
 
-  Future<String?> _chooseOfflineLanguage() {
-    return showDialog<String>(
+  Future<({String language, bool whisper})?> _chooseOfflineLanguage() {
+    var language = const {'en', 'zh', 'ja'}.contains(_language)
+        ? _language
+        : 'en';
+    var whisper = false;
+    return showDialog<({String language, bool whisper})>(
       context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('离线字幕识别'),
-        children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(context).pop('en'),
-            child: const ListTile(
-              leading: Icon(Icons.translate),
-              title: Text('英语 · Vosk'),
-              subtitle: Text('首次需下载约 40MB 模型'),
-            ),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('离线字幕识别'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final item in const [
+                ('en', '英语 · Vosk'),
+                ('zh', '中文 · Vosk'),
+                ('ja', '日语 · Moonshine'),
+              ])
+                RadioListTile<String>(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: item.$1,
+                  groupValue: language,
+                  title: Text(item.$2),
+                  onChanged: (value) {
+                    if (value != null) {
+                      setDialogState(() => language = value);
+                    }
+                  },
+                ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Whisper Tiny'),
+                subtitle: const Text('英/中/日 · 首次约 99MB'),
+                value: whisper,
+                onChanged: (value) => setDialogState(() => whisper = value),
+              ),
+            ],
           ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(context).pop('zh'),
-            child: const ListTile(
-              leading: Icon(Icons.translate),
-              title: Text('中文 · Vosk'),
-              subtitle: Text('首次需下载约 42MB 模型'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('取消'),
             ),
-          ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(context).pop('ja'),
-            child: const ListTile(
-              leading: Icon(Icons.translate),
-              title: Text('日语 · Moonshine Tiny'),
-              subtitle: Text('首次需下载约 69MB 模型'),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(
+                (language: language, whisper: whisper),
+              ),
+              child: const Text('开始'),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -428,10 +451,11 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
     if (_transcribing) {
       return;
     }
-    final language = await _chooseOfflineLanguage();
-    if (language == null || !mounted) {
+    final choice = await _chooseOfflineLanguage();
+    if (choice == null || !mounted) {
       return;
     }
+    final language = choice.language;
     File? downloadedAudio;
     setState(() {
       _transcribing = true;
@@ -476,6 +500,9 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
         mediaPath: inputPath,
         language: language,
         title: _videoName ?? '视频',
+        engine: choice.whisper
+            ? OfflineAsrEngine.whisper
+            : OfflineAsrEngine.automatic,
         onProgress: (message, value) {
           if (mounted) {
             setState(() {
@@ -624,11 +651,28 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
       _inlineProgress = null;
     });
     File? audioFile;
+    File? wavFile;
     try {
-      final config = await ref.read(aiConfigProvider.future);
-      if (!config.isConfigured) {
-        _showMessage('请先在设置中配置 AI 接口');
-        return;
+      final onlineSettings = ref.read(onlineVideoSettingsProvider);
+      final provider = onlineSettings.transcriptionProvider;
+      AiConfig? config;
+      IflytekCredentials? iflytek;
+      if (provider == 'iflytek') {
+        iflytek = await ref.read(transcriptionCredentialsStoreProvider).load();
+        if (!iflytek.isConfigured) {
+          _showMessage('请先在设置中填写讯飞 AppID / APIKey / APISecret');
+          return;
+        }
+        if (_language == 'ja') {
+          _showMessage('讯飞听写暂不支持日语');
+          return;
+        }
+      } else {
+        config = await ref.read(aiConfigProvider.future);
+        if (config == null || !config.isConfigured) {
+          _showMessage('请先在设置中配置 AI 接口');
+          return;
+        }
       }
       final temp = await getTemporaryDirectory();
       final dir = Directory('${temp.path}/transcribe');
@@ -650,20 +694,38 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
         audioFile.path,
         headers: _onlineHeaders,
       );
-      final size = await audioFile.length();
-      if (size > TranscriptionService.maxBytes) {
-        _showMessage('音频超过 25MB，暂时无法一次转写');
-        return;
+      ContentDocument document;
+      String sourceLabel;
+      if (provider == 'iflytek') {
+        _inlineMessage = '解码音频…';
+        wavFile = File(
+          await const OfflineTranscriptionService().decodeToWav(audioFile.path),
+        );
+        _inlineMessage = '讯飞听写中…';
+        document = await const IflytekTranscriptionService().transcribe(
+          wavPath: wavFile.path,
+          language: _language,
+          title: _videoName ?? '在线视频',
+          credentials: iflytek!,
+        );
+        sourceLabel = '讯飞';
+      } else {
+        final size = await audioFile.length();
+        if (size > TranscriptionService.maxBytes) {
+          _showMessage('音频超过 25MB，暂时无法一次转写');
+          return;
+        }
+        final model = onlineSettings.transcriptionModel;
+        _inlineMessage = '识别中（$model）…';
+        document = await const TranscriptionService().transcribe(
+          config: config!,
+          filePath: audioFile.path,
+          language: _language,
+          title: _videoName ?? '在线视频',
+          model: model,
+        );
+        sourceLabel = model;
       }
-      final model = ref.read(onlineVideoSettingsProvider).transcriptionModel;
-      _showMessage('正在识别语音（$model）…');
-      final document = await const TranscriptionService().transcribe(
-        config: config,
-        filePath: audioFile.path,
-        language: _language,
-        title: _videoName ?? '在线视频',
-        model: model,
-      );
       if (!mounted) {
         return;
       }
@@ -672,11 +734,13 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
         _originalDocument = document;
         _baseDocument = segmented;
         _document = segmented;
-        _subtitleName = 'AI 听写 · $model';
+        _subtitleName = 'AI 听写 · $sourceLabel';
         _language = document.meta.language;
         _notesExpanded = false;
       });
+      await _saveGeneratedCache();
       _showMessage('字幕听写完成，共 ${segmented.segments.length} 句');
+      unawaited(_processGeneratedSubtitles(document, segmented));
     } catch (error) {
       if (mounted) {
         _showMessage('语音识别失败：$error');
@@ -684,6 +748,9 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
     } finally {
       if (audioFile != null && await audioFile.exists()) {
         await audioFile.delete();
+      }
+      if (wavFile != null && await wavFile.exists()) {
+        await wavFile.delete();
       }
       if (mounted) {
         setState(() {
