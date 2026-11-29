@@ -9,5 +9,6 @@ class MainActivity : FlutterActivity() {
         MediaSessionPlugin(this, flutterEngine.dartExecutor.binaryMessenger)
         CheckinWidgetBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         HttpBridge(flutterEngine.dartExecutor.binaryMessenger)
+        OfflineAsrPlugin(flutterEngine.dartExecutor.binaryMessenger)
     }
 }

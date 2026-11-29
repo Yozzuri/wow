@@ -10,6 +10,7 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/ai/ai_settings.dart';
+import '../../core/ai/offline_transcription.dart';
 import '../../core/ai/subtitle_analyzer.dart';
 import '../../core/models/content_document.dart';
 import '../../core/ai/transcription_service.dart';
@@ -37,6 +38,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   ContentDocument? _document;
   ContentDocument? _baseDocument;
   String? _videoName;
+  String? _localVideoPath;
   String? _subtitleName;
   bool _busy = false;
   bool _analyzing = false;
@@ -80,6 +82,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
       setState(() {
         _controller = next;
         _videoName = file.name;
+        _localVideoPath = file.path;
         _document = null;
         _baseDocument = null;
         _subtitleName = null;
@@ -144,6 +147,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
       setState(() {
         _controller = next;
         _videoName = result.title;
+        _localVideoPath = null;
         _document = result.document;
         _baseDocument = result.document;
         _subtitleName = result.subtitleLabel;
@@ -165,6 +169,142 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
     } finally {
       if (mounted) {
         setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<String?> _chooseOfflineLanguage() {
+    return showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('离线字幕识别'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('en'),
+            child: const ListTile(
+              leading: Icon(Icons.translate),
+              title: Text('英语 · Vosk'),
+              subtitle: Text('首次需下载约 40MB 模型'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('zh'),
+            child: const ListTile(
+              leading: Icon(Icons.translate),
+              title: Text('中文 · Vosk'),
+              subtitle: Text('首次需下载约 42MB 模型'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('ja'),
+            child: const ListTile(
+              leading: Icon(Icons.translate),
+              title: Text('日语 · Moonshine Tiny'),
+              subtitle: Text('首次需下载约 69MB 模型'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _transcribeOffline() async {
+    if (_transcribing) {
+      return;
+    }
+    final language = await _chooseOfflineLanguage();
+    if (language == null || !mounted) {
+      return;
+    }
+    final progress = ValueNotifier<({String message, double? value})>(
+      (message: '准备中…', value: null),
+    );
+    var dialogOpen = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('离线字幕识别'),
+        content: ValueListenableBuilder<({String message, double? value})>(
+          valueListenable: progress,
+          builder: (context, info, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(info.message),
+              const SizedBox(height: 12),
+              LinearProgressIndicator(value: info.value),
+            ],
+          ),
+        ),
+      ),
+    ).ignore();
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    File? downloadedAudio;
+    setState(() => _transcribing = true);
+    try {
+      String inputPath;
+      final localPath = _localVideoPath;
+      if (localPath != null && await File(localPath).exists()) {
+        inputPath = localPath;
+      } else {
+        final audio = _audioUrl;
+        if (audio == null) {
+          throw OfflineTranscriptionException('没有可用的视频或音频文件');
+        }
+        final temp = await getTemporaryDirectory();
+        final dir = Directory('${temp.path}/transcribe');
+        if (!await dir.exists()) {
+          await dir.create(recursive: true);
+        }
+        final ext = audio.path.toLowerCase().endsWith('.mp3')
+            ? 'mp3'
+            : audio.path.toLowerCase().endsWith('.webm')
+            ? 'webm'
+            : 'm4a';
+        downloadedAudio = File(
+          '${dir.path}/offline_${DateTime.now().millisecondsSinceEpoch}.$ext',
+        );
+        progress.value = (message: '下载音频…', value: null);
+        await PlatformHttp.download(
+          audio,
+          downloadedAudio.path,
+          headers: _onlineHeaders,
+        );
+        inputPath = downloadedAudio.path;
+      }
+      final document = await const OfflineTranscriptionService().transcribe(
+        mediaPath: inputPath,
+        language: language,
+        title: _videoName ?? '视频',
+        onProgress: (message, value) =>
+            progress.value = (message: message, value: value),
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _document = document;
+        _baseDocument = document;
+        _subtitleName =
+            '离线听写 · ${document.meta.source?.replaceFirst('离线听写 · ', '') ?? ''}';
+        _language = document.meta.language;
+        _notesExpanded = false;
+      });
+      _showMessage('离线识别完成，共 ${document.segments.length} 句');
+    } catch (error) {
+      _showMessage('离线识别失败：$error');
+    } finally {
+      if (dialogOpen && mounted) {
+        dialogOpen = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+      if (downloadedAudio != null && await downloadedAudio.exists()) {
+        await downloadedAudio.delete();
+      }
+      progress.dispose();
+      if (mounted) {
+        setState(() => _transcribing = false);
       }
     }
   }
@@ -638,6 +778,9 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
                       onTranscribe: _audioUrl == null || _transcribing
                           ? null
                           : _transcribeOnline,
+                      onOfflineTranscribe: _transcribing
+                          ? null
+                          : _transcribeOffline,
                       transcribing: _transcribing,
                     ),
                   )
@@ -1145,11 +1288,13 @@ class _NoSubtitleHint extends StatelessWidget {
   const _NoSubtitleHint({
     required this.onPickSubtitle,
     this.onTranscribe,
+    this.onOfflineTranscribe,
     this.transcribing = false,
   });
 
   final VoidCallback? onPickSubtitle;
   final VoidCallback? onTranscribe;
+  final VoidCallback? onOfflineTranscribe;
   final bool transcribing;
 
   @override
@@ -1194,6 +1339,14 @@ class _NoSubtitleHint extends StatelessWidget {
                       )
                     : const Icon(Icons.graphic_eq),
                 label: Text(transcribing ? '正在识别语音…' : 'AI 听写字幕'),
+              ),
+            ],
+            if (onOfflineTranscribe != null) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: transcribing ? null : onOfflineTranscribe,
+                icon: const Icon(Icons.offline_bolt_outlined),
+                label: const Text('离线字幕识别'),
               ),
             ],
           ],
