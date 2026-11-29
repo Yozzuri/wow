@@ -1,7 +1,7 @@
 name: langlearn
 description: "Language learning app: video, subtitles, vocabulary, grammar, music lyrics."
 publish_to: 'none'
-version: 0.14.1+27
+version: 0.15.0+28
 
 environment:
   sdk: ^3.13.0
@@ -23,6 +23,7 @@ dependencies:
   epubx: ^4.0.0
   japanese_word_tokenizer: ^0.0.3
   flutter_markdown: ^0.7.7+1
+  syncfusion_flutter_pdf: ^33.2.13
 dev_dependencies:
   flutter_test:
     sdk: flutter

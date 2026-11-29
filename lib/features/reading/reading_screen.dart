@@ -78,10 +78,10 @@ class _ReadingScreenState extends ConsumerState<ReadingScreen> {
                       color: theme.colorScheme.primary,
                     ),
                     const SizedBox(height: 16),
-                    Text('导入 TXT 或 EPUB 开始阅读', style: theme.textTheme.titleMedium),
+                    Text('导入 TXT / EPUB / PDF 开始阅读', style: theme.textTheme.titleMedium),
                     const SizedBox(height: 6),
                     Text(
-                      '支持多文件导入、章节、点词/点句/点短语和分段翻译。EPUB 为实验性功能。',
+                      '支持多文件导入、章节、点词/点句/点短语和分段翻译。EPUB/PDF 为实验性功能。',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,

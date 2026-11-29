@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:epubx/epubx.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,6 +10,7 @@ import '../../core/ai/ai_client.dart';
 import '../../core/ai/ai_settings.dart';
 import '../../core/ai/chunk_cache.dart';
 import '../../core/reading/chapter_detector.dart';
+import '../../core/reading/pdf_text_extractor.dart';
 import '../../core/reading/reading_book.dart';
 import '../../core/reading/reading_translation.dart';
 
@@ -50,7 +52,7 @@ class _ReadingImportScreenState extends ConsumerState<ReadingImportScreen> {
   Future<void> _pickFiles() async {
     final result = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const ['txt', 'epub', 'md'],
+      allowedExtensions: const ['txt', 'epub', 'pdf', 'md'],
       allowMultiple: true,
       withData: true,
     );
@@ -63,9 +65,13 @@ class _ReadingImportScreenState extends ConsumerState<ReadingImportScreen> {
         if (bytes == null) {
           continue;
         }
-        final isEpub = file.name.toLowerCase().endsWith('.epub');
+        final lowerName = file.name.toLowerCase();
+        final isEpub = lowerName.endsWith('.epub');
+        final isPdf = lowerName.endsWith('.pdf');
         final content = isEpub
             ? await _extractEpub(bytes)
+            : isPdf
+            ? await _extractPdf(bytes)
             : const Utf8Decoder(allowMalformed: true).convert(bytes);
         if (content.trim().isEmpty) {
           continue;
@@ -84,6 +90,19 @@ class _ReadingImportScreenState extends ConsumerState<ReadingImportScreen> {
     if (mounted) {
       setState(() {});
     }
+  }
+
+  Future<String> _extractPdf(List<int> bytes) async {
+    String text;
+    try {
+      text = await compute(extractPdfText, bytes);
+    } catch (_) {
+      text = extractPdfText(bytes);
+    }
+    if (text.trim().isEmpty) {
+      throw const FormatException('PDF 没有可提取文本（可能是扫描版）');
+    }
+    return text;
   }
 
   Future<String> _extractEpub(List<int> bytes) async {
@@ -342,7 +361,7 @@ class _ReadingImportScreenState extends ConsumerState<ReadingImportScreen> {
                             color: theme.colorScheme.primary,
                           ),
                           const SizedBox(height: 12),
-                          const Text('选择 TXT 或 EPUB 文件'),
+                          const Text('选择 TXT、EPUB 或 PDF 文件'),
                           const SizedBox(height: 16),
                           FilledButton.icon(
                             onPressed: _pickFiles,
@@ -473,3 +492,4 @@ class _ReadingImportScreenState extends ConsumerState<ReadingImportScreen> {
     );
   }
 }
+
