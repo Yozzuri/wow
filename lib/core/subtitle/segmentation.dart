@@ -1,6 +1,6 @@
 import '../models/content_document.dart';
 
-enum SubtitleSegmentation { original, mergeShort, punctuation, smart }
+enum SubtitleSegmentation { original, mergeShort, punctuation, smart, ai }
 
 class SegmentationOptions {
   const SegmentationOptions({
@@ -23,7 +23,8 @@ ContentDocument resegmentDocument(
   }
   var segments = document.segments;
   if (options.mode == SubtitleSegmentation.mergeShort ||
-      options.mode == SubtitleSegmentation.smart) {
+      options.mode == SubtitleSegmentation.smart ||
+      options.mode == SubtitleSegmentation.ai) {
     segments = _mergeShort(
       segments,
       language: document.meta.language,
@@ -32,7 +33,8 @@ ContentDocument resegmentDocument(
     );
   }
   if (options.mode == SubtitleSegmentation.punctuation ||
-      options.mode == SubtitleSegmentation.smart) {
+      options.mode == SubtitleSegmentation.smart ||
+      options.mode == SubtitleSegmentation.ai) {
     segments = _splitSentences(segments, language: document.meta.language);
   }
   return document.copyWith(segments: _reindex(segments));

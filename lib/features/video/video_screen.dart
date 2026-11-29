@@ -14,6 +14,7 @@ import '../../core/ai/ai_settings.dart';
 import '../../core/ai/offline_transcription.dart';
 import '../../core/ai/subtitle_analyzer.dart';
 import '../../core/ai/subtitle_correction.dart';
+import '../../core/subtitle/ai_segmentation.dart';
 import '../../core/subtitle/generated_subtitle_cache.dart';
 import '../../core/video/local_video_library.dart';
 import '../../core/models/content_document.dart';
@@ -59,7 +60,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
   Map<String, String> _onlineHeaders = const {};
   double _speed = 1.0;
   String _language = 'en';
-  SubtitleSegmentation _segmentationMode = SubtitleSegmentation.smart;
+  SubtitleSegmentation _segmentationMode = SubtitleSegmentation.ai;
   int _segmentationMaxChars = 60;
   int _segmentationGapMs = 700;
   static const _libraryStore = LocalVideoLibraryStore();
@@ -68,6 +69,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
   String? _mediaCacheKey;
   Timer? _progressTimer;
   bool _correcting = false;
+  bool _aiSegmenting = false;
   String? _inlineMessage;
   double? _inlineProgress;
 
@@ -508,7 +510,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
       });
       await _saveGeneratedCache();
       _showMessage('离线识别完成，共 ${segmented.segments.length} 句');
-      unawaited(_maybeCorrectSubtitles(segmented));
+      unawaited(_processGeneratedSubtitles(document, segmented));
     } catch (error) {
       _showMessage('离线识别失败：$error');
     } finally {
@@ -733,6 +735,101 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
     );
   }
 
+  Future<ContentDocument?> _tryAiSegmentation(
+    ContentDocument original, {
+    bool silent = false,
+  }) async {
+    if (_aiSegmenting) {
+      return null;
+    }
+    final config = await ref.read(aiConfigProvider.future);
+    if (!config.isConfigured) {
+      if (!silent) {
+        _showMessage('请先在设置中配置 AI 接口');
+      }
+      return null;
+    }
+    if (!mounted) {
+      return null;
+    }
+    setState(() {
+      _aiSegmenting = true;
+      _inlineMessage = 'AI 正在分句…';
+      _inlineProgress = null;
+    });
+    try {
+      final segments = await const AiSentenceSegmenter().segment(
+        config: config,
+        document: original,
+        onProgress: (completed, total) {
+          if (mounted) {
+            setState(() {
+              _inlineMessage = 'AI 分句 $completed/$total';
+              _inlineProgress = total > 0 ? completed / total : null;
+            });
+          }
+        },
+      );
+      if (segments == null) {
+        if (!silent) {
+          _showMessage('AI 分句失败，已改用本地分句');
+        }
+        return null;
+      }
+      final segmented = original.copyWith(segments: segments);
+      if (!mounted) {
+        return null;
+      }
+      setState(() {
+        _originalDocument = original;
+        _baseDocument = segmented;
+        _document = segmented;
+        _notesExpanded = false;
+      });
+      await _saveGeneratedCache();
+      _showMessage('AI 分句完成，共 ${segments.length} 句');
+      return segmented;
+    } catch (error) {
+      if (!silent) {
+        _showMessage('AI 分句失败：$error');
+      }
+      return null;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _aiSegmenting = false;
+          _inlineMessage = null;
+          _inlineProgress = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _autoSegmentImported(ContentDocument original) async {
+    final ai = await _tryAiSegmentation(original, silent: true);
+    if (ai == null) {
+      return;
+    }
+    final cached = await const ContentStore().loadAnalysis(ai);
+    if (cached != null && mounted) {
+      setState(() => _document = cached);
+    }
+  }
+
+  Future<void> _processGeneratedSubtitles(
+    ContentDocument original,
+    ContentDocument local,
+  ) async {
+    var document = local;
+    if (_segmentationMode == SubtitleSegmentation.ai) {
+      final ai = await _tryAiSegmentation(original, silent: true);
+      if (ai != null) {
+        document = ai;
+      }
+    }
+    await _maybeCorrectSubtitles(document);
+  }
+
   Future<void> _showSegmentationOptions() async {
     final original = _originalDocument;
     if (original == null) {
@@ -835,6 +932,29 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
       _segmentationMaxChars = maxChars;
       _segmentationGapMs = gapMs;
     });
+    if (mode == SubtitleSegmentation.ai) {
+      final ai = await _tryAiSegmentation(original);
+      if (ai == null) {
+        final fallback = resegmentDocument(
+          original,
+          const SegmentationOptions(mode: SubtitleSegmentation.smart),
+        );
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          _baseDocument = fallback;
+          _document = fallback;
+          _notesExpanded = false;
+        });
+      } else {
+        final cached = await const ContentStore().loadAnalysis(ai);
+        if (cached != null && mounted) {
+          setState(() => _document = cached);
+        }
+      }
+      return;
+    }
     final segmented = _segmentDocument(original);
     final cached = await const ContentStore().loadAnalysis(segmented);
     if (!mounted) {
@@ -858,6 +978,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
       SubtitleSegmentation.mergeShort => '合并短句',
       SubtitleSegmentation.punctuation => '按标点分句',
       SubtitleSegmentation.smart => '智能：先合并再分句',
+      SubtitleSegmentation.ai => 'AI 智能分句',
     };
   }
 
@@ -903,19 +1024,26 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
         _notesExpanded = false;
         _subtitleName = '${file.name} · ${parsed.format.toUpperCase()}';
       });
-      final cached = await const ContentStore().loadAnalysis(segmented);
-      if (!mounted) {
-        return;
-      }
-      if (cached != null) {
-        setState(() => _document = cached);
+      if (_segmentationMode == SubtitleSegmentation.ai) {
         _showMessage(
-          '已载入 ${cached.segments.length} 句 · ${readingLanguageFor(detected).label}（含 AI 缓存）',
+          '已载入 ${segmented.segments.length} 句 · ${readingLanguageFor(detected).label}，AI 分句中…',
         );
+        unawaited(_autoSegmentImported(document));
       } else {
-        _showMessage(
-          '已载入 ${segmented.segments.length} 句 · 识别为 ${readingLanguageFor(detected).label}',
-        );
+        final cached = await const ContentStore().loadAnalysis(segmented);
+        if (!mounted) {
+          return;
+        }
+        if (cached != null) {
+          setState(() => _document = cached);
+          _showMessage(
+            '已载入 ${cached.segments.length} 句 · ${readingLanguageFor(detected).label}（含 AI 缓存）',
+          );
+        } else {
+          _showMessage(
+            '已载入 ${segmented.segments.length} 句 · 识别为 ${readingLanguageFor(detected).label}',
+          );
+        }
       }
     } catch (error) {
       _showMessage('字幕解析失败：$error');
@@ -1248,7 +1376,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
                     ),
                   )
                 else ...[
-                  if (_correcting)
+                  if (_correcting || _aiSegmenting)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
                       child: Column(
@@ -1257,7 +1385,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
                           LinearProgressIndicator(value: _inlineProgress),
                           const SizedBox(height: 4),
                           Text(
-                            _inlineMessage ?? 'AI 纠错中…',
+                            _inlineMessage ?? 'AI 处理中…',
                             style: Theme.of(context).textTheme.labelSmall,
                           ),
                         ],

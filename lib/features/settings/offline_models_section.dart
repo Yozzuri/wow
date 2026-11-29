@@ -182,12 +182,6 @@ class _OfflineModelsSectionState extends State<OfflineModelsSection> {
       children: [
         Text('离线字幕模型', style: theme.textTheme.titleMedium),
         const SizedBox(height: 4),
-        Text(
-          '首次使用需要联网下载，之后可离线识别视频语音。模型保存在 App 私有目录，不会打进 APK。',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
         const SizedBox(height: 8),
         if (_loading)
           const Padding(

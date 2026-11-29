@@ -16,8 +16,12 @@ class WordSense {
   final String meaning;
   Map<String, dynamic> toJson() => {'pos': pos, 'meaning': meaning};
   factory WordSense.fromJson(Map<String, dynamic> json) => WordSense(
-    pos: (json['pos'] as String? ?? '').trim(),
-    meaning: (json['meaning'] as String? ?? '').trim(),
+    pos: _firstString(
+      json['pos'] ?? json['partOfSpeech'] ?? json['part_of_speech'],
+    ),
+    meaning: _joinStrings(
+      json['meaning'] ?? json['definition'] ?? json['gloss'],
+    ),
   );
 }
 
@@ -27,8 +31,8 @@ class WordFormInfo {
   final String value;
   Map<String, dynamic> toJson() => {'label': label, 'value': value};
   factory WordFormInfo.fromJson(Map<String, dynamic> json) => WordFormInfo(
-    label: (json['label'] as String? ?? '').trim(),
-    value: (json['value'] as String? ?? '').trim(),
+    label: _firstString(json['label']),
+    value: _joinStrings(json['value']),
   );
 }
 
@@ -313,16 +317,36 @@ class WordAnalyzer {
         lemmaHint: lemmaHint,
       );
     }
-    final raw = await AiClient(config).chat(
+    final client = AiClient(config);
+    final raw = await client.chat(
       messages: _messages(word, sentence, language, lemmaHint),
-      maxTokens: 3000,
+      maxTokens: 1800,
     );
-    final analysis = parseWordAnalysis(
+    var analysis = parseWordAnalysis(
       raw,
       surface: word,
       sentence: sentence,
       lemmaHint: lemmaHint,
     );
+    if (analysis.parseFailed) {
+      try {
+        final retryRaw = await client.chat(
+          messages: _retryMessages(word, sentence, language, lemmaHint),
+          maxTokens: 1100,
+        );
+        final retry = parseWordAnalysis(
+          retryRaw,
+          surface: word,
+          sentence: sentence,
+          lemmaHint: lemmaHint,
+        );
+        if (!retry.parseFailed) {
+          analysis = retry;
+        }
+      } catch (_) {
+        // Keep the local fallback below.
+      }
+    }
     if (!analysis.parseFailed) {
       await _cache.save(analysis, language, sentence);
     }
@@ -339,40 +363,44 @@ class WordAnalyzer {
       {
         'role': 'system',
         'content':
-            'You are a precise multilingual dictionary and grammar tutor. '
-            'Answer in Chinese. The target language is '
-            '${readingLanguageFor(language).label} ($language). '
-            'Return ONLY one JSON object, without markdown fences: '
-            '{"classification":"lemma|inflected|independent",'
-            '"lemma":"dictionary/base form",'
-            '"surfaceReading":"pronunciation of the word as it appears",'
-            '"lemmaReading":"pronunciation of the lemma",'
-            '"relation":"for inflected or independent words, explain the relation in Chinese; empty for a plain lemma",'
-            '"senses":[{"pos":"n.","meaning":"建筑物"}],'
-            '"usage":"how the lemma is used, in Markdown",'
-            '"examples":["short example"],'
-            '"forms":[{"label":"过去式","value":"built"}],'
-            '"inflection":{"changed":true,"summary":"surface -> lemma",'
-            '"explanation":"what changed and why"},'
-            '"lemmaSentence":"the original sentence with the target word replaced by its lemma",'
-            '"detail":"Markdown nuance and extra examples"}. '
-            'Decide classification first. Use "lemma" when the word is already '
-            'a dictionary form. Use "inflected" for grammatical forms such as '
-            'tense, number, case or politeness. Use "independent" when the '
-            'surface has become its own lexical item, for example building as '
-            'a noun or interested as an adjective; then lemma is the surface '
-            'itself and relation explains its origin. '
-            'senses must bind part of speech to meaning and list different '
-            'parts of speech separately. Order senses from the most common '
-            'dictionary meaning of the lemma to the rarest; the first sense '
-            'must be the most frequent one, not merely the meaning used in '
-            'this sentence. '
-            'forms must include every existing form: past tense, past '
-            'participle, third-person singular, plural, present participle, '
-            'comparative, superlative, adjective and noun derivations. '
-            'For English readings use IPA between slashes. For Japanese use '
-            'kana plus pitch accent, for example かぐや [1]. '
-            'Do not wrap the JSON in code fences.',
+            'You are a compact multilingual dictionary. Answer in Chinese. '
+            'Target language: ${readingLanguageFor(language).label} ($language). '
+            'Return ONLY one JSON object, no markdown fences, with keys: '
+            'classification (lemma|inflected|independent), lemma, surfaceReading, '
+            'lemmaReading, relation, senses (array of {pos, meaning}), usage, '
+            'examples (string array), forms (array of {label, value}), '
+            'inflection ({changed, summary, explanation}), lemmaSentence, detail. '
+            'Be concise: at most 2 senses, 4 forms, 2 examples; keep usage/detail short. '
+            'classification: lemma for dictionary form, inflected for tense/number/case/'
+            'politeness, independent for a word that became its own lexical item. '
+            'Use Japanese kana for Japanese readings and IPA for English. '
+            'Omit fields you are unsure about; never invent forms.',
+      },
+      {
+        'role': 'user',
+        'content': jsonEncode({
+          'word': word,
+          'sentence': sentence,
+          if (lemmaHint != null && lemmaHint.isNotEmpty) 'lemmaHint': lemmaHint,
+        }),
+      },
+    ];
+  }
+
+  List<Map<String, String>> _retryMessages(
+    String word,
+    String sentence,
+    String language,
+    String? lemmaHint,
+  ) {
+    return [
+      {
+        'role': 'system',
+        'content':
+            'Return ONLY compact JSON, no markdown. Target language: '
+            '${readingLanguageFor(language).label}. Keys: lemma, surfaceReading, '
+            'senses (max 2 {pos, meaning}), inflection ({changed, summary, '
+            'explanation}), lemmaSentence. No other keys, no explanation text.',
       },
       {
         'role': 'user',
@@ -428,20 +456,18 @@ WordAnalysis? _analysisFromMap(
   String sentence,
   String? lemmaHint,
 ) {
-  final rawLemma = (map['lemma'] as String?)?.trim();
-  final kindName = (map['classification'] as String?)?.toLowerCase();
+  final rawLemma = _firstString(map['lemma']);
+  final kindName = _firstString(map['classification']).toLowerCase();
   var kind = switch (kindName) {
     'independent' => WordFormKind.independent,
     'inflected' => WordFormKind.inflected,
     'lemma' => WordFormKind.lemma,
     _ =>
-      (rawLemma != null && rawLemma.isNotEmpty && rawLemma != surface)
+      (rawLemma.isNotEmpty && rawLemma != surface)
           ? WordFormKind.inflected
           : WordFormKind.lemma,
   };
-  var lemma = (rawLemma == null || rawLemma.isEmpty)
-      ? (lemmaHint ?? surface)
-      : rawLemma;
+  var lemma = rawLemma.isEmpty ? (lemmaHint ?? surface) : rawLemma;
   if (kind == WordFormKind.independent) {
     lemma = surface;
   }
@@ -449,24 +475,29 @@ WordAnalysis? _analysisFromMap(
     kind = WordFormKind.inflected;
   }
   final senses = _parseSenses(map);
-  final legacyMeaning = (map['meaning'] as String? ?? '').trim();
-  if (senses.isEmpty && legacyMeaning.isEmpty) {
+  final legacyMeaning = _legacyMeaning(map);
+  final detail = _joinStrings(map['detail']);
+  final usage = _joinStrings(map['usage']);
+  if (senses.isEmpty &&
+      legacyMeaning.isEmpty &&
+      detail.isEmpty &&
+      usage.isEmpty &&
+      rawLemma.isEmpty) {
     return null;
   }
   final forms = _parseForms(map);
-  final inflection = (map['inflection'] as Map?)?.cast<String, dynamic>();
+  final inflection = map['inflection'] is Map
+      ? (map['inflection'] as Map).cast<String, dynamic>()
+      : const <String, dynamic>{};
   final changed = kind == WordFormKind.inflected;
-  final examples =
-      (map['examples'] as List?)?.whereType<String>().toList() ?? const [];
+  final examples = _stringList(map['examples']);
   return WordAnalysis(
     surface: surface,
     lemma: lemma,
     kind: kind,
-    surfaceReading:
-        (map['surfaceReading'] as String?)?.trim() ??
-        (map['reading'] as String?)?.trim(),
-    lemmaReading: (map['lemmaReading'] as String?)?.trim(),
-    relation: (map['relation'] as String? ?? '').trim(),
+    surfaceReading: _nullableString(map['surfaceReading'] ?? map['reading']),
+    lemmaReading: _nullableString(map['lemmaReading']),
+    relation: _joinStrings(map['relation']),
     senses: senses.isEmpty
         ? [
             WordSense(
@@ -478,15 +509,15 @@ WordAnalysis? _analysisFromMap(
     forms: forms,
     inflectionChanged: changed,
     inflectionSummary: changed
-        ? (inflection?['summary'] as String? ?? '$surface → $lemma').trim()
+        ? _firstString(inflection['summary'], fallback: '$surface → $lemma')
         : '',
     inflectionExplanation: changed
-        ? (inflection?['explanation'] as String? ?? '').trim()
+        ? _joinStrings(inflection['explanation'])
         : '',
-    lemmaSentence: (map['lemmaSentence'] as String?)?.trim(),
-    usage: (map['usage'] as String? ?? '').trim(),
+    lemmaSentence: _nullableString(map['lemmaSentence']),
+    usage: usage,
     examples: examples,
-    detailMarkdown: (map['detail'] as String? ?? '').trim(),
+    detailMarkdown: detail,
   );
 }
 
@@ -589,7 +620,10 @@ String _escapeControlCharsInStrings(String input) {
 }
 
 List<WordSense> _parseSenses(Map<String, dynamic> map) {
-  final raw = map['senses'];
+  final raw = map['senses'] ??
+      map['meanings'] ??
+      map['definitions'] ??
+      map['sense'];
   final senses = <WordSense>[];
   if (raw is List) {
     for (final item in raw) {
@@ -600,8 +634,63 @@ List<WordSense> _parseSenses(Map<String, dynamic> map) {
         senses.add(WordSense(pos: '', meaning: item.trim()));
       }
     }
+  } else if (raw is Map) {
+    final sense = WordSense.fromJson(raw.cast<String, dynamic>());
+    if (sense.meaning.isNotEmpty) senses.add(sense);
+  } else if (raw is String && raw.trim().isNotEmpty) {
+    senses.add(WordSense(pos: '', meaning: raw.trim()));
   }
   return senses;
+}
+
+String _legacyMeaning(Map<String, dynamic> map) {
+  return _joinStrings(map['meaning'] ?? map['definition'] ?? map['gloss']);
+}
+
+String _firstString(Object? value, {String fallback = ''}) {
+  if (value is String) {
+    final text = value.trim();
+    return text.isEmpty ? fallback : text;
+  }
+  if (value is List) {
+    for (final item in value) {
+      if (item is String && item.trim().isNotEmpty) {
+        return item.trim();
+      }
+    }
+  }
+  return fallback;
+}
+
+String? _nullableString(Object? value) {
+  final text = _firstString(value);
+  return text.isEmpty ? null : text;
+}
+
+String _joinStrings(Object? value) {
+  if (value is String) return value.trim();
+  if (value is List) {
+    return value
+        .whereType<String>()
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty)
+        .join('；');
+  }
+  return '';
+}
+
+List<String> _stringList(Object? value) {
+  if (value is List) {
+    return value
+        .whereType<String>()
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty)
+        .toList();
+  }
+  if (value is String && value.trim().isNotEmpty) {
+    return [value.trim()];
+  }
+  return const [];
 }
 
 List<WordFormInfo> _parseForms(Map<String, dynamic> map) {

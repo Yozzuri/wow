@@ -179,13 +179,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               padding: const EdgeInsets.all(16),
               children: [
                 Text('AI 接口', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text(
-                  '兼容 OpenAI Chat Completions 的接口，支持自定义服务商。密钥保存在系统安全存储中。',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
                 const SizedBox(height: 16),
                 TextField(
                   controller: _baseUrlController,
@@ -250,13 +243,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const Divider(),
                 const SizedBox(height: 12),
                 Text('学习计划', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text(
-                  '每日新学与复习数量会用于生成今天的词汇任务，超出部分留到以后。',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
                 const SizedBox(height: 8),
                 _PlanSlider(
                   label: '每日新学',
@@ -282,13 +268,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const Divider(),
                 const SizedBox(height: 12),
                 Text('分词', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text(
-                  '本地分词速度快。AI 预分词适合人名、复合词较多的日语文本，会增加接口请求。',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
                 const SizedBox(height: 8),
                 SegmentedButton<TokenizerMode>(
                   segments: const [
@@ -310,13 +289,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const Divider(),
                 const SizedBox(height: 12),
                 Text('在线视频', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text(
-                  'B 站视频默认使用平台分配的媒体线路。直连慢或播放失败时可以换一条线路。',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   initialValue: onlineVideo.cdnLineId,
@@ -484,7 +456,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.info_outline),
                   title: const Text('LangLearn'),
-                  subtitle: const Text('版本 0.18.0 · 实战 / 学习 / 挑战 / 设置'),
+                  subtitle: const Text('版本 0.18.1'),
                 ),
               ],
             ),
