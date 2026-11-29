@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
+import '../../app/adaptive_app_bar.dart';
 
 import '../../core/ai/ai_settings.dart';
 import '../../core/ai/subtitle_analyzer.dart';
@@ -415,7 +416,7 @@ class _MusicScreenState extends ConsumerState<MusicScreen>
       _updateVisibility();
     });
     return Scaffold(
-      appBar: AppBar(
+      appBar: AdaptiveAppBar(
         title: const Text('音乐'),
         actions: [
           PopupMenuButton<String>(

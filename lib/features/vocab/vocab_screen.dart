@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../app/adaptive_app_bar.dart';
 
 import '../../core/ai/ai_settings.dart';
 import '../../core/models/content_document.dart';
@@ -394,7 +395,7 @@ class _VocabScreenState extends ConsumerState<VocabScreen> {
     return DefaultTabController(
       length: 3,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AdaptiveAppBar(
           title: const Text('词汇'),
           actions: [
             IconButton(

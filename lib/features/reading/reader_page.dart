@@ -2,7 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../app/adaptive_app_bar.dart';
+
+import '../../core/appearance/appearance_settings.dart';
 
 import '../../core/ai/ai_settings.dart';
 import '../../core/ai/chunk_cache.dart';
@@ -497,6 +501,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     final paragraphs = _paragraphs;
     final translation = _translation;
     final theme = Theme.of(context);
+    final appearance = ref.watch(appearanceProvider);
+    final extremeGlass = appearance.glassEnabled &&
+        appearance.glassQuality == GlassQualityLevel.extreme;
     ref.watch(tokenizerModeProvider);
     ref.listen<TokenizerSettings>(tokenizerModeProvider, (previous, next) {
       if (next.mode == TokenizerMode.ai) {
@@ -504,7 +511,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       }
     });
     return Scaffold(
-      appBar: AppBar(
+      appBar: AdaptiveAppBar(
         title: Text(_book.title),
         actions: [
           if (_chapters.length > 1)
@@ -569,7 +576,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                   ),
                 ),
               Expanded(
-                child: SelectionArea(
+                child: _MaybeGlass(
+                  enabled: extremeGlass,
+                  child: SelectionArea(
                   child: ListView.separated(
                     controller: _scrollController,
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
@@ -625,6 +634,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                     },
                   ),
                 ),
+                ),
               ),
             ],
           ),
@@ -667,6 +677,26 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+
+class _MaybeGlass extends StatelessWidget {
+  const _MaybeGlass({required this.enabled, required this.child});
+
+  final bool enabled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) {
+      return child;
+    }
+    return GlassContainer(
+      quality: GlassQuality.premium,
+      margin: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      child: child,
     );
   }
 }

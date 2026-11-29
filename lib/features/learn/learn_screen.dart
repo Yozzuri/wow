@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import '../../app/adaptive_app_bar.dart';
 
 import '../common/module_card.dart';
 
@@ -10,7 +11,7 @@ class LearnScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('学习')),
+      appBar: AdaptiveAppBar(title: const Text('学习')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
         children: [

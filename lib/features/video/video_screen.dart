@@ -6,11 +6,13 @@ import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/ai/ai_settings.dart';
+import '../../core/appearance/appearance_settings.dart';
 import '../../core/ai/iflytek_transcription.dart';
 import '../../core/ai/offline_transcription.dart';
 import '../../core/ai/subtitle_analyzer.dart';
@@ -1358,6 +1360,9 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
+    final appearance = ref.watch(appearanceProvider);
+    final extremeGlass = appearance.glassEnabled &&
+        appearance.glassQuality == GlassQualityLevel.extreme;
     return Scaffold(
       appBar: AppBar(
         title: Text(
@@ -1474,15 +1479,29 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
                     onExtract: _extractVocab,
                   ),
                   Expanded(
-                    child: _ScrollingSubtitles(
-                      controller: controller,
-                      document: _document!,
-                      notesExpanded: _notesExpanded,
-                      onWordTap: _showWord,
-                      onGrammarTap: _showGrammar,
-                      onPhraseTap: _showPhrase,
-                      onUndoCorrection: _undoCorrection,
-                    ),
+                    child: extremeGlass
+                        ? GlassContainer(
+                            quality: GlassQuality.premium,
+                            margin: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+                            child: _ScrollingSubtitles(
+                              controller: controller,
+                              document: _document!,
+                              notesExpanded: _notesExpanded,
+                              onWordTap: _showWord,
+                              onGrammarTap: _showGrammar,
+                              onPhraseTap: _showPhrase,
+                              onUndoCorrection: _undoCorrection,
+                            ),
+                          )
+                        : _ScrollingSubtitles(
+                            controller: controller,
+                            document: _document!,
+                            notesExpanded: _notesExpanded,
+                            onWordTap: _showWord,
+                            onGrammarTap: _showGrammar,
+                            onPhraseTap: _showPhrase,
+                            onUndoCorrection: _undoCorrection,
+                          ),
                   ),
                 ],
               ],

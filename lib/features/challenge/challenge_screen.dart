@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/adaptive_app_bar.dart';
 
 import '../../core/challenge/achievements.dart';
 import '../../core/challenge/challenge_store.dart';
@@ -112,7 +113,7 @@ class _ChallengeScreenState extends ConsumerState<ChallengeScreen> {
     final averages = ref.watch(challengeAveragesProvider);
     final rank = ref.watch(rankProvider);
     return Scaffold(
-      appBar: AppBar(
+      appBar: AdaptiveAppBar(
         title: const Text('挑战'),
         actions: [
           IconButton(

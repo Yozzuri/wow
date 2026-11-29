@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import 'app/app_background.dart';
 import 'app/router.dart';
@@ -10,8 +11,9 @@ import 'core/appearance/appearance_settings.dart';
 import 'core/challenge/challenge_widget_sync.dart';
 import 'core/vocab/checkin_store.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await LiquidGlassWidgets.initialize(enablePerformanceMonitor: false);
   runApp(const ProviderScope(child: LangLearnApp()));
   unawaited(const CheckinStore().syncWidget());
   unawaited(ChallengeWidgetSync.sync());
@@ -23,7 +25,22 @@ class LangLearnApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final appearance = ref.watch(appearanceProvider);
-    return MaterialApp.router(
+    final quality = switch (appearance.glassQuality) {
+      GlassQualityLevel.low => GlassQuality.minimal,
+      GlassQualityLevel.medium => GlassQuality.standard,
+      GlassQualityLevel.high || GlassQualityLevel.extreme => GlassQuality.premium,
+    };
+    final glassTheme = GlassThemeData(
+      style: appearance.glassStyle == GlassStylePreset.clear
+          ? GlassStyle.ios26
+          : GlassStyle.ios27,
+      interaction: GlassInteractionSettings(
+        stretch: appearance.glassMotionEnabled ? null : 0,
+      ),
+      light: GlassThemeVariant(quality: quality),
+      dark: GlassThemeVariant(quality: quality),
+    );
+    final app = MaterialApp.router(
       title: 'LangLearn',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(
@@ -57,6 +74,12 @@ class LangLearnApp extends ConsumerWidget {
           child: content,
         );
       },
+    );
+    return LiquidGlassWidgets.wrap(
+      child: app,
+      theme: glassTheme,
+      brightnessResolver: Theme.maybeBrightnessOf,
+      respectSystemAccessibility: true,
     );
   }
 }

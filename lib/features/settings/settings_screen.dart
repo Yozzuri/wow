@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/adaptive_app_bar.dart';
 
 import '../../core/ai/ai_client.dart';
 import '../../core/ai/ai_settings.dart';
@@ -246,7 +247,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final onlineVideo = ref.watch(onlineVideoSettingsProvider);
     final tokenizer = ref.watch(tokenizerModeProvider);
     return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
+      appBar: AdaptiveAppBar(title: const Text('设置')),
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -539,11 +540,93 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: 24),
                 const Divider(),
                 const SizedBox(height: 12),
+                Text('Liquid Glass', style: theme.textTheme.titleMedium),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('玻璃风格'),
+                  value: appearance.glassEnabled,
+                  onChanged: (value) => ref
+                      .read(appearanceProvider.notifier)
+                      .update(appearance.copyWith(glassEnabled: value)),
+                ),
+                if (appearance.glassEnabled) ...[
+                  Text('画质', style: theme.textTheme.labelLarge),
+                  const SizedBox(height: 8),
+                  SegmentedButton<GlassQualityLevel>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: GlassQualityLevel.low, label: Text('低')),
+                      ButtonSegment(
+                        value: GlassQualityLevel.medium,
+                        label: Text('中'),
+                      ),
+                      ButtonSegment(
+                        value: GlassQualityLevel.high,
+                        label: Text('高'),
+                      ),
+                      ButtonSegment(
+                        value: GlassQualityLevel.extreme,
+                        label: Text('极高'),
+                      ),
+                    ],
+                    selected: {appearance.glassQuality},
+                    onSelectionChanged: (selection) => ref
+                        .read(appearanceProvider.notifier)
+                        .update(
+                          appearance.copyWith(glassQuality: selection.first),
+                        ),
+                  ),
+                  if (appearance.glassQuality == GlassQualityLevel.extreme)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        '极高画质可能掉帧、发热或耗电',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 16),
+                  Text('风格', style: theme.textTheme.labelLarge),
+                  const SizedBox(height: 8),
+                  SegmentedButton<GlassStylePreset>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(
+                        value: GlassStylePreset.clear,
+                        label: Text('清透'),
+                      ),
+                      ButtonSegment(
+                        value: GlassStylePreset.liquid,
+                        label: Text('液态'),
+                      ),
+                    ],
+                    selected: {appearance.glassStyle},
+                    onSelectionChanged: (selection) => ref
+                        .read(appearanceProvider.notifier)
+                        .update(
+                          appearance.copyWith(glassStyle: selection.first),
+                        ),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('液态动效'),
+                    value: appearance.glassMotionEnabled,
+                    onChanged: (value) => ref
+                        .read(appearanceProvider.notifier)
+                        .update(
+                          appearance.copyWith(glassMotionEnabled: value),
+                        ),
+                  ),
+                ],
+                const SizedBox(height: 24),
+                const Divider(),
+                const SizedBox(height: 12),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.info_outline),
                   title: const Text('LangLearn'),
-                  subtitle: const Text('版本 0.19.0'),
+                  subtitle: const Text('版本 0.20.0'),
                 ),
               ],
             ),

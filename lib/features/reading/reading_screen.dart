@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../app/adaptive_app_bar.dart';
 
 import '../../core/reading/reading_book.dart';
 import 'reader_page.dart';
@@ -53,7 +54,7 @@ class _ReadingScreenState extends ConsumerState<ReadingScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: AdaptiveAppBar(
         title: const Text('阅读'),
         actions: [
           IconButton(
