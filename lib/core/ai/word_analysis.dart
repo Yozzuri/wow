@@ -320,7 +320,7 @@ class WordAnalyzer {
     final client = AiClient(config);
     final raw = await client.chat(
       messages: _messages(word, sentence, language, lemmaHint),
-      maxTokens: 1800,
+      maxTokens: 4096,
     );
     var analysis = parseWordAnalysis(
       raw,
@@ -332,7 +332,7 @@ class WordAnalyzer {
       try {
         final retryRaw = await client.chat(
           messages: _retryMessages(word, sentence, language, lemmaHint),
-          maxTokens: 1100,
+          maxTokens: 2000,
         );
         final retry = parseWordAnalysis(
           retryRaw,
