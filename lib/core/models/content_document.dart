@@ -132,6 +132,8 @@ class ContentSegment {
     this.tokens = const [],
     this.grammar = const [],
     this.phrases = const [],
+    this.originalText,
+    this.correctionNote,
   });
 
   final int index;
@@ -142,6 +144,11 @@ class ContentSegment {
   final List<ContentToken> tokens;
   final List<GrammarNote> grammar;
   final List<ContentPhrase> phrases;
+  final String? originalText;
+  final String? correctionNote;
+
+  bool get isCorrected =>
+      originalText != null && originalText!.trim() != text.trim();
 
   int get durationMs => endMs - startMs;
 
@@ -156,6 +163,8 @@ class ContentSegment {
       'grammar': grammar.map((g) => g.toJson()).toList(),
     if (phrases.isNotEmpty)
       'phrases': phrases.map((p) => p.toJson()).toList(),
+    if (originalText != null) 'originalText': originalText,
+    if (correctionNote != null) 'correctionNote': correctionNote,
   };
 
   factory ContentSegment.fromJson(Map<String, dynamic> json) => ContentSegment(
@@ -179,6 +188,8 @@ class ContentSegment {
             ?.map((e) => ContentPhrase.fromJson(e as Map<String, dynamic>))
             .toList() ??
         const [],
+    originalText: json['originalText'] as String?,
+    correctionNote: json['correctionNote'] as String?,
   );
 
   ContentSegment copyWith({
@@ -186,6 +197,8 @@ class ContentSegment {
     List<ContentToken>? tokens,
     List<GrammarNote>? grammar,
     List<ContentPhrase>? phrases,
+    String? originalText,
+    bool clearCorrection = false,
   }) => ContentSegment(
     index: index,
     startMs: startMs,
@@ -195,6 +208,8 @@ class ContentSegment {
     tokens: tokens ?? this.tokens,
     grammar: grammar ?? this.grammar,
     phrases: phrases ?? this.phrases,
+    originalText: clearCorrection ? null : (originalText ?? this.originalText),
+    correctionNote: clearCorrection ? null : correctionNote,
   );
 }
 

@@ -290,7 +290,7 @@ class _ReadingImportScreenState extends ConsumerState<ReadingImportScreen> {
     return result;
   }
 
-  List<String> _planTextChunks(String content, {int maxChars = 1000}) {
+  List<String> _planTextChunks(String content, {int maxChars = 600}) {
     final paragraphs = content
         .split(RegExp(r'\n\s*\n'))
         .map((paragraph) => paragraph.trim())

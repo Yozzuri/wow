@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,6 +13,9 @@ import 'package:video_player/video_player.dart';
 import '../../core/ai/ai_settings.dart';
 import '../../core/ai/offline_transcription.dart';
 import '../../core/ai/subtitle_analyzer.dart';
+import '../../core/ai/subtitle_correction.dart';
+import '../../core/subtitle/generated_subtitle_cache.dart';
+import '../../core/video/local_video_library.dart';
 import '../../core/models/content_document.dart';
 import '../../core/ai/transcription_service.dart';
 import '../../core/net/platform_http.dart';
@@ -19,11 +23,13 @@ import '../../core/video/online_video.dart';
 import '../../core/video/online_video_settings.dart';
 import '../../core/reading/reading_book.dart';
 import '../../core/storage/content_store.dart';
+import '../../core/subtitle/segmentation.dart';
 import '../../core/subtitle/subtitle_parser.dart';
 import '../../core/vocab/vocab_store.dart';
 import '../common/interactive_line.dart';
 import '../common/segment_notes.dart';
 import '../common/word_explanation_sheet.dart';
+import 'local_video_library_sheet.dart';
 import 'online_video_sheet.dart';
 
 class VideoScreen extends ConsumerStatefulWidget {
@@ -33,10 +39,12 @@ class VideoScreen extends ConsumerStatefulWidget {
   ConsumerState<VideoScreen> createState() => _VideoScreenState();
 }
 
-class _VideoScreenState extends ConsumerState<VideoScreen> {
+class _VideoScreenState extends ConsumerState<VideoScreen>
+    with WidgetsBindingObserver {
   VideoPlayerController? _controller;
   ContentDocument? _document;
   ContentDocument? _baseDocument;
+  ContentDocument? _originalDocument;
   String? _videoName;
   String? _localVideoPath;
   String? _subtitleName;
@@ -51,11 +59,195 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   Map<String, String> _onlineHeaders = const {};
   double _speed = 1.0;
   String _language = 'en';
+  SubtitleSegmentation _segmentationMode = SubtitleSegmentation.smart;
+  int _segmentationMaxChars = 60;
+  int _segmentationGapMs = 700;
+  static const _libraryStore = LocalVideoLibraryStore();
+  static const _generatedCache = GeneratedSubtitleCache();
+  LocalVideoEntry? _libraryEntry;
+  String? _mediaCacheKey;
+  Timer? _progressTimer;
+  bool _correcting = false;
+  String? _inlineMessage;
+  double? _inlineProgress;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _progressTimer?.cancel();
+    _saveProgress();
     _controller?.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _saveProgress();
+    }
+  }
+
+  void _startProgressTimer() {
+    _progressTimer?.cancel();
+    _progressTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _saveProgress();
+    });
+  }
+
+  void _saveProgress() {
+    final entry = _libraryEntry;
+    final controller = _controller;
+    if (entry == null || controller == null || !controller.value.isInitialized) {
+      return;
+    }
+    final position = controller.value.position.inMilliseconds;
+    final duration = controller.value.duration.inMilliseconds;
+    unawaited(_libraryStore.saveProgress(entry.id, position, duration));
+    _libraryEntry = entry.copyWith(
+      lastPositionMs: position,
+      durationMs: duration,
+    );
+  }
+
+  Future<String> _identityForPath(String path, String name, int durationMs) async {
+    final file = File(path);
+    final size = await file.exists() ? await file.length() : 0;
+    return 'local|$name|$size|$durationMs';
+  }
+
+  Future<void> _loadGeneratedCache(String identity) async {
+    final cached = await _generatedCache.load(identity);
+    if (cached == null || !mounted) {
+      return;
+    }
+    setState(() {
+      _mediaCacheKey = identity;
+      _originalDocument = cached;
+      _baseDocument = cached;
+      _document = cached;
+      _subtitleName = '已缓存的听写字幕';
+      _language = cached.meta.language;
+      _notesExpanded = false;
+    });
+    _showMessage('已载入上次生成的字幕缓存');
+  }
+
+  Future<void> _saveGeneratedCache() async {
+    final key = _mediaCacheKey;
+    final document = _document;
+    if (key == null || document == null) {
+      return;
+    }
+    await _generatedCache.save(key, document);
+  }
+
+  Future<void> _addLocalVideoToLibrary(
+    String path,
+    String name,
+    int durationMs,
+  ) async {
+    final entry = await _libraryStore.recordOpen(
+      path: path,
+      name: name,
+      durationMs: durationMs,
+    );
+    if (!mounted) {
+      return;
+    }
+    _libraryEntry = entry;
+    _startProgressTimer();
+    final identity = await _identityForPath(path, name, durationMs);
+    if (!mounted) {
+      return;
+    }
+    _mediaCacheKey = identity;
+    await _loadGeneratedCache(identity);
+  }
+
+  Future<void> _openLibraryEntry(LocalVideoEntry entry) async {
+    if (_busy) {
+      return;
+    }
+    setState(() => _busy = true);
+    VideoPlayerController? next;
+    try {
+      next = VideoPlayerController.file(File(entry.path));
+      await next.initialize();
+      await _controller?.dispose();
+      await next.setLooping(false);
+      await next.setPlaybackSpeed(_speed);
+      if (entry.lastPositionMs > 0) {
+        await next.seekTo(Duration(milliseconds: entry.lastPositionMs));
+      }
+      await next.play();
+      if (!mounted) {
+        await next.dispose();
+        return;
+      }
+      final updatedEntry = await _libraryStore.recordOpen(
+        path: entry.path,
+        name: entry.name,
+        durationMs: next.value.duration.inMilliseconds,
+      );
+      setState(() {
+        _controller = next;
+        _videoName = entry.name;
+        _localVideoPath = entry.path;
+        _document = null;
+        _baseDocument = null;
+        _originalDocument = null;
+        _subtitleName = null;
+        _notesExpanded = false;
+        _audioUrl = null;
+        _onlineHeaders = const {};
+        _libraryEntry = updatedEntry;
+      });
+      _startProgressTimer();
+      final identity = await _identityForPath(
+        entry.path,
+        entry.name,
+        next.value.duration.inMilliseconds,
+      );
+      if (mounted) {
+        _mediaCacheKey = identity;
+        await _loadGeneratedCache(identity);
+      }
+    } catch (error) {
+      await next?.dispose();
+      if (mounted) {
+        _showMessage('无法播放：$error');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _openVideoLibrary() async {
+    final entries = await _libraryStore.list();
+    if (!mounted) {
+      return;
+    }
+    final entry = await showModalBottomSheet<LocalVideoEntry>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => LocalVideoLibrarySheet(
+        entries: entries,
+        onPickFile: _pickVideo,
+      ),
+    );
+    if (entry != null) {
+      await _openLibraryEntry(entry);
+    }
   }
 
   Future<void> _pickVideo() async {
@@ -85,11 +277,23 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
         _localVideoPath = file.path;
         _document = null;
         _baseDocument = null;
+        _originalDocument = null;
         _subtitleName = null;
         _notesExpanded = false;
         _audioUrl = null;
         _onlineHeaders = const {};
       });
+      await _addLocalVideoToLibrary(
+        file.path!,
+        file.name,
+        next.value.duration.inMilliseconds,
+      );
+      final entry = _libraryEntry;
+      if (entry != null &&
+          entry.lastPositionMs > 0 &&
+          next.value.isInitialized) {
+        await next.seekTo(Duration(milliseconds: entry.lastPositionMs));
+      }
     } catch (error) {
       await next?.dispose();
       if (mounted) {
@@ -107,6 +311,9 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
     if (result == null || !mounted) {
       return;
     }
+    _saveProgress();
+    _progressTimer?.cancel();
+    _libraryEntry = null;
     setState(() => _busy = true);
     VideoPlayerController? next;
     final cacheFirst = ref.read(onlineVideoSettingsProvider).cacheBeforePlay;
@@ -158,8 +365,15 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
           _language = result.document!.meta.language;
         }
       });
+      final onlineDuration = next.value.duration.inMilliseconds;
+      _mediaCacheKey = 'online|${result.title}|$onlineDuration';
       if (result.document == null) {
-        _showMessage('视频已开始播放，但没有找到在线字幕，可以手动导入字幕文件');
+        await _loadGeneratedCache(_mediaCacheKey!);
+        if (mounted && _document == null) {
+          _showMessage('视频已开始播放，但没有找到在线字幕，可以手动导入字幕文件');
+        }
+      } else {
+        await _saveGeneratedCache();
       }
     } catch (error) {
       await next?.dispose();
@@ -216,35 +430,15 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
     if (language == null || !mounted) {
       return;
     }
-    final progress = ValueNotifier<({String message, double? value})>(
-      (message: '准备中…', value: null),
-    );
-    var dialogOpen = true;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        title: const Text('离线字幕识别'),
-        content: ValueListenableBuilder<({String message, double? value})>(
-          valueListenable: progress,
-          builder: (context, info, _) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(info.message),
-              const SizedBox(height: 12),
-              LinearProgressIndicator(value: info.value),
-            ],
-          ),
-        ),
-      ),
-    ).ignore();
-    await Future<void>.delayed(const Duration(milliseconds: 120));
     File? downloadedAudio;
-    setState(() => _transcribing = true);
+    setState(() {
+      _transcribing = true;
+      _inlineMessage = '准备中…';
+      _inlineProgress = null;
+    });
     try {
       String inputPath;
-      final localPath = _localVideoPath;
+      String? localPath = _localVideoPath;
       if (localPath != null && await File(localPath).exists()) {
         inputPath = localPath;
       } else {
@@ -265,48 +459,156 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
         downloadedAudio = File(
           '${dir.path}/offline_${DateTime.now().millisecondsSinceEpoch}.$ext',
         );
-        progress.value = (message: '下载音频…', value: null);
+        if (mounted) {
+          setState(() => _inlineMessage = '下载音频…');
+        }
         await PlatformHttp.download(
           audio,
           downloadedAudio.path,
           headers: _onlineHeaders,
         );
         inputPath = downloadedAudio.path;
+        localPath = null;
       }
       final document = await const OfflineTranscriptionService().transcribe(
         mediaPath: inputPath,
         language: language,
         title: _videoName ?? '视频',
-        onProgress: (message, value) =>
-            progress.value = (message: message, value: value),
+        onProgress: (message, value) {
+          if (mounted) {
+            setState(() {
+              _inlineMessage = message;
+              _inlineProgress = value;
+            });
+          }
+        },
       );
       if (!mounted) {
         return;
       }
+      final segmented = _segmentDocument(document);
+      final duration = _controller?.value.duration.inMilliseconds ?? 0;
+      final identity = localPath != null
+          ? await _identityForPath(
+              localPath,
+              _videoName ?? '',
+              duration,
+            )
+          : 'online|${_videoName ?? ''}|$duration';
       setState(() {
-        _document = document;
-        _baseDocument = document;
+        _mediaCacheKey = identity;
+        _originalDocument = segmented;
+        _baseDocument = segmented;
+        _document = segmented;
         _subtitleName =
             '离线听写 · ${document.meta.source?.replaceFirst('离线听写 · ', '') ?? ''}';
         _language = document.meta.language;
         _notesExpanded = false;
+        _inlineMessage = '整理字幕…';
       });
-      _showMessage('离线识别完成，共 ${document.segments.length} 句');
+      await _saveGeneratedCache();
+      _showMessage('离线识别完成，共 ${segmented.segments.length} 句');
+      unawaited(_maybeCorrectSubtitles(segmented));
     } catch (error) {
       _showMessage('离线识别失败：$error');
     } finally {
-      if (dialogOpen && mounted) {
-        dialogOpen = false;
-        Navigator.of(context, rootNavigator: true).pop();
-      }
       if (downloadedAudio != null && await downloadedAudio.exists()) {
         await downloadedAudio.delete();
       }
-      progress.dispose();
       if (mounted) {
-        setState(() => _transcribing = false);
+        setState(() {
+          _transcribing = false;
+          _inlineMessage = null;
+          _inlineProgress = null;
+        });
       }
     }
+  }
+
+  Future<void> _maybeCorrectSubtitles(ContentDocument document) async {
+    final config = await ref.read(aiConfigProvider.future);
+    if (!config.isConfigured || !mounted) {
+      return;
+    }
+    setState(() {
+      _correcting = true;
+      _inlineMessage = 'AI 纠错中…';
+      _inlineProgress = null;
+    });
+    try {
+      final corrected = await const SubtitleCorrectionService().correct(
+        config: config,
+        document: document,
+        onProgress: (completed, total) {
+          if (mounted) {
+            setState(() {
+              _inlineMessage = 'AI 纠错 $completed/$total';
+              _inlineProgress = total > 0 ? completed / total : null;
+            });
+          }
+        },
+      );
+      if (!mounted) {
+        return;
+      }
+      final changed = corrected.segments.where((s) => s.isCorrected).length;
+      setState(() {
+        _originalDocument = corrected;
+        _baseDocument = corrected;
+        _document = corrected;
+      });
+      await _saveGeneratedCache();
+      if (changed > 0) {
+        _showMessage('AI 修正 $changed 处，可在对应字幕上撤销');
+      } else {
+        _showMessage('AI 未发现需要修正的明显错误');
+      }
+    } catch (error) {
+      _showMessage('AI 纠错失败：$error');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _correcting = false;
+          _inlineMessage = null;
+          _inlineProgress = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _undoCorrection(ContentSegment segment) async {
+    final original = segment.originalText;
+    if (original == null) {
+      return;
+    }
+    ContentSegment restore(ContentSegment current) {
+      if (current.index != segment.index) {
+        return current;
+      }
+      return ContentSegment(
+        index: current.index,
+        startMs: current.startMs,
+        endMs: current.endMs,
+        text: original,
+      );
+    }
+
+    ContentDocument? restoreDoc(ContentDocument? document) {
+      if (document == null) {
+        return null;
+      }
+      return document.copyWith(
+        segments: document.segments.map(restore).toList(),
+      );
+    }
+
+    setState(() {
+      _document = restoreDoc(_document);
+      _baseDocument = restoreDoc(_baseDocument);
+      _originalDocument = restoreDoc(_originalDocument);
+    });
+    await _saveGeneratedCache();
+    _showMessage('已撤销该句的 AI 修正');
   }
 
   Future<void> _transcribeOnline() async {
@@ -314,7 +616,11 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
     if (audio == null || _transcribing) {
       return;
     }
-    setState(() => _transcribing = true);
+    setState(() {
+      _transcribing = true;
+      _inlineMessage = '正在识别语音…';
+      _inlineProgress = null;
+    });
     File? audioFile;
     try {
       final config = await ref.read(aiConfigProvider.future);
@@ -359,14 +665,16 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
       if (!mounted) {
         return;
       }
+      final segmented = _segmentDocument(document);
       setState(() {
-        _document = document;
-        _baseDocument = document;
+        _originalDocument = document;
+        _baseDocument = segmented;
+        _document = segmented;
         _subtitleName = 'AI 听写 · $model';
         _language = document.meta.language;
         _notesExpanded = false;
       });
-      _showMessage('字幕听写完成，共 ${document.segments.length} 句');
+      _showMessage('字幕听写完成，共 ${segmented.segments.length} 句');
     } catch (error) {
       if (mounted) {
         _showMessage('语音识别失败：$error');
@@ -376,7 +684,11 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
         await audioFile.delete();
       }
       if (mounted) {
-        setState(() => _transcribing = false);
+        setState(() {
+          _transcribing = false;
+          _inlineMessage = null;
+          _inlineProgress = null;
+        });
       }
     }
   }
@@ -408,6 +720,145 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
       headers: result.headers,
     );
     return file;
+  }
+
+  ContentDocument _segmentDocument(ContentDocument original) {
+    return resegmentDocument(
+      original,
+      SegmentationOptions(
+        mode: _segmentationMode,
+        maxChars: _segmentationMaxChars,
+        gapMs: _segmentationGapMs,
+      ),
+    );
+  }
+
+  Future<void> _showSegmentationOptions() async {
+    final original = _originalDocument;
+    if (original == null) {
+      return;
+    }
+    var mode = _segmentationMode;
+    var maxChars = _segmentationMaxChars;
+    var gapMs = _segmentationGapMs;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final preview = resegmentDocument(
+            original,
+            SegmentationOptions(mode: mode, maxChars: maxChars, gapMs: gapMs),
+          );
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('分句方式', style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Text(
+                    '当前预览：${preview.segments.length} 句',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 8),
+                  for (final option in SubtitleSegmentation.values)
+                    RadioListTile<SubtitleSegmentation>(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: option,
+                      groupValue: mode,
+                      title: Text(_segmentationLabel(option)),
+                      onChanged: (value) {
+                        if (value != null) {
+                          setSheetState(() => mode = value);
+                        }
+                      },
+                    ),
+                  if (mode != SubtitleSegmentation.original) ...[
+                    const SizedBox(height: 8),
+                    Text('合并后单句最多 $maxChars 字'),
+                    Slider(
+                      value: maxChars.toDouble(),
+                      min: 30,
+                      max: 120,
+                      divisions: 18,
+                      label: '$maxChars',
+                      onChanged: (value) =>
+                          setSheetState(() => maxChars = value.round()),
+                    ),
+                    Text('短句合并间隔 ${gapMs}ms'),
+                    Slider(
+                      value: gapMs.toDouble(),
+                      min: 0,
+                      max: 1500,
+                      divisions: 15,
+                      label: '$gapMs',
+                      onChanged: (value) =>
+                          setSheetState(() => gapMs = value.round()),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: () async {
+                        Navigator.of(context).pop();
+                        await _applySegmentation(mode, maxChars, gapMs);
+                      },
+                      child: const Text('应用分句'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _applySegmentation(
+    SubtitleSegmentation mode,
+    int maxChars,
+    int gapMs,
+  ) async {
+    final original = _originalDocument;
+    if (original == null) {
+      return;
+    }
+    setState(() {
+      _segmentationMode = mode;
+      _segmentationMaxChars = maxChars;
+      _segmentationGapMs = gapMs;
+    });
+    final segmented = _segmentDocument(original);
+    final cached = await const ContentStore().loadAnalysis(segmented);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _baseDocument = segmented;
+      _document = cached ?? segmented;
+      _notesExpanded = false;
+    });
+    _showMessage(
+      cached == null
+          ? '已分为 ${segmented.segments.length} 句，请重新 AI 解析'
+          : '已分为 ${segmented.segments.length} 句，已载入缓存',
+    );
+  }
+
+  static String _segmentationLabel(SubtitleSegmentation mode) {
+    return switch (mode) {
+      SubtitleSegmentation.original => '保留原字幕分句',
+      SubtitleSegmentation.mergeShort => '合并短句',
+      SubtitleSegmentation.punctuation => '按标点分句',
+      SubtitleSegmentation.smart => '智能：先合并再分句',
+    };
   }
 
   Future<void> _pickSubtitle() async {
@@ -443,25 +894,27 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
         ),
         segments: parsed.segments,
       );
+      final segmented = _segmentDocument(document);
       setState(() {
         _language = detected;
-        _baseDocument = document;
-        _document = document;
+        _originalDocument = document;
+        _baseDocument = segmented;
+        _document = segmented;
         _notesExpanded = false;
         _subtitleName = '${file.name} · ${parsed.format.toUpperCase()}';
       });
-      final cached = await const ContentStore().loadAnalysis(document);
+      final cached = await const ContentStore().loadAnalysis(segmented);
       if (!mounted) {
         return;
       }
       if (cached != null) {
         setState(() => _document = cached);
         _showMessage(
-          '已载入 ${cached.segments.length} 条字幕 · ${readingLanguageFor(detected).label}（含 AI 缓存）',
+          '已载入 ${cached.segments.length} 句 · ${readingLanguageFor(detected).label}（含 AI 缓存）',
         );
       } else {
         _showMessage(
-          '已载入 ${parsed.segments.length} 条字幕 · 识别为 ${readingLanguageFor(detected).label}',
+          '已载入 ${segmented.segments.length} 句 · 识别为 ${readingLanguageFor(detected).label}',
         );
       }
     } catch (error) {
@@ -645,6 +1098,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
         _document = enriched;
         _notesExpanded = true;
       });
+      await _saveGeneratedCache();
       _showMessage(
         _analysisFailed > 0
             ? '解析完成 ${_analysisTotal - _analysisFailed}/$_analysisTotal，失败 $_analysisFailed 块'
@@ -677,20 +1131,22 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   }
 
   Future<void> _changeLanguage(String code) async {
-    final base = _baseDocument;
-    if (base == null || base.meta.language == code) {
+    final original = _originalDocument ?? _baseDocument;
+    if (original == null || original.meta.language == code) {
       setState(() => _language = code);
       return;
     }
-    final updatedBase = base.copyWith(
-      meta: base.meta.copyWith(language: code),
+    final updatedOriginal = original.copyWith(
+      meta: original.meta.copyWith(language: code),
     );
+    final updatedBase = _segmentDocument(updatedOriginal);
     final cached = await const ContentStore().loadAnalysis(updatedBase);
     if (!mounted) {
       return;
     }
     setState(() {
       _language = code;
+      _originalDocument = updatedOriginal;
       _baseDocument = updatedBase;
       _document = cached ?? updatedBase;
       if (cached == null) {
@@ -743,6 +1199,11 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
             ],
           ),
           IconButton(
+            tooltip: '本地视频库',
+            onPressed: _busy ? null : _openVideoLibrary,
+            icon: const Icon(Icons.video_library_outlined),
+          ),
+          IconButton(
             tooltip: '在线视频（实验性）',
             onPressed: _busy ? null : _openOnlineVideo,
             icon: const Icon(Icons.public),
@@ -782,9 +1243,26 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
                           ? null
                           : _transcribeOffline,
                       transcribing: _transcribing,
+                      progressMessage: _inlineMessage,
+                      progressValue: _inlineProgress,
                     ),
                   )
                 else ...[
+                  if (_correcting)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          LinearProgressIndicator(value: _inlineProgress),
+                          const SizedBox(height: 4),
+                          Text(
+                            _inlineMessage ?? 'AI 纠错中…',
+                            style: Theme.of(context).textTheme.labelSmall,
+                          ),
+                        ],
+                      ),
+                    ),
                   _SubtitleHeader(
                     title: _subtitleName ?? '字幕',
                     count: _document!.segments.length,
@@ -796,6 +1274,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
                     analysisFailed: _analysisFailed,
                     notesExpanded: _notesExpanded,
                     onToggleNotes: _toggleNotes,
+                    onResegment: _showSegmentationOptions,
                     onAnalyze: _analyzeSubtitle,
                     onExtract: _extractVocab,
                   ),
@@ -807,6 +1286,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
                       onWordTap: _showWord,
                       onGrammarTap: _showGrammar,
                       onPhraseTap: _showPhrase,
+                      onUndoCorrection: _undoCorrection,
                     ),
                   ),
                 ],
@@ -985,6 +1465,7 @@ class _SubtitleHeader extends StatelessWidget {
     required this.analysisFailed,
     required this.notesExpanded,
     required this.onToggleNotes,
+    required this.onResegment,
     required this.onAnalyze,
     required this.onExtract,
   });
@@ -999,6 +1480,7 @@ class _SubtitleHeader extends StatelessWidget {
   final int analysisFailed;
   final bool notesExpanded;
   final VoidCallback onToggleNotes;
+  final VoidCallback onResegment;
   final VoidCallback onAnalyze;
   final VoidCallback onExtract;
 
@@ -1071,6 +1553,11 @@ class _SubtitleHeader extends StatelessWidget {
             ),
           ),
           IconButton(
+            tooltip: '分句方式',
+            onPressed: onResegment,
+            icon: const Icon(Icons.segment),
+          ),
+          IconButton(
             tooltip: notesExpanded ? '收起语法与短语' : '展开语法与短语',
             onPressed: onToggleNotes,
             icon: Icon(
@@ -1111,6 +1598,7 @@ class _ScrollingSubtitles extends StatefulWidget {
     required this.onWordTap,
     required this.onGrammarTap,
     required this.onPhraseTap,
+    required this.onUndoCorrection,
   });
 
   final VideoPlayerController controller;
@@ -1119,6 +1607,7 @@ class _ScrollingSubtitles extends StatefulWidget {
   final void Function(String word, String sentence) onWordTap;
   final void Function(ContentSegment segment) onGrammarTap;
   final void Function(ContentPhrase phrase, ContentSegment segment) onPhraseTap;
+  final void Function(ContentSegment segment) onUndoCorrection;
 
   @override
   State<_ScrollingSubtitles> createState() => _ScrollingSubtitlesState();
@@ -1254,6 +1743,27 @@ class _ScrollingSubtitlesState extends State<_ScrollingSubtitles> {
                   ),
                 ),
               ),
+              if (segment.isCorrected) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Tooltip(
+                      message: segment.correctionNote ?? 'AI 修正',
+                      child: ActionChip(
+                        avatar: const Icon(Icons.auto_fix_high, size: 16),
+                        label: const Text('AI 修正'),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => widget.onUndoCorrection(segment),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () => widget.onUndoCorrection(segment),
+                      child: const Text('撤销'),
+                    ),
+                  ],
+                ),
+              ],
               if (widget.notesExpanded) ...[
                 const SizedBox(height: 8),
                 SegmentNotes(
@@ -1290,12 +1800,16 @@ class _NoSubtitleHint extends StatelessWidget {
     this.onTranscribe,
     this.onOfflineTranscribe,
     this.transcribing = false,
+    this.progressMessage,
+    this.progressValue,
   });
 
   final VoidCallback? onPickSubtitle;
   final VoidCallback? onTranscribe;
   final VoidCallback? onOfflineTranscribe;
   final bool transcribing;
+  final String? progressMessage;
+  final double? progressValue;
 
   @override
   Widget build(BuildContext context) {
@@ -1347,6 +1861,21 @@ class _NoSubtitleHint extends StatelessWidget {
                 onPressed: transcribing ? null : onOfflineTranscribe,
                 icon: const Icon(Icons.offline_bolt_outlined),
                 label: const Text('离线字幕识别'),
+              ),
+            ],
+            if (progressMessage != null) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: 260,
+                child: LinearProgressIndicator(value: progressValue),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                progressMessage!,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ],
           ],

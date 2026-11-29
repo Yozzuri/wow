@@ -123,7 +123,7 @@ class ReadingTranslationController extends ChangeNotifier {
     var current = <({int index, String text})>[];
     var chars = 0;
     for (final paragraph in pending) {
-      if (current.isNotEmpty && (current.length >= 6 || chars + paragraph.text.length > 1000)) {
+      if (current.isNotEmpty && (current.length >= 3 || chars + paragraph.text.length > 600)) {
         chunks.add(current);
         current = [];
         chars = 0;

@@ -29,8 +29,8 @@ class SubtitleAnalyzer {
   Future<List<ContentSegment>> analyze({
     required AiConfig config,
     required ContentDocument document,
-    int batchSize = 10,
-    int maxChars = 1500,
+    int batchSize = 5,
+    int maxChars = 700,
     int concurrency = 3,
     bool force = false,
     void Function(
