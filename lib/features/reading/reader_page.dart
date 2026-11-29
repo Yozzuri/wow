@@ -502,8 +502,10 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     final translation = _translation;
     final theme = Theme.of(context);
     final appearance = ref.watch(appearanceProvider);
-    final extremeGlass = appearance.glassEnabled &&
-        appearance.glassQuality == GlassQualityLevel.extreme;
+    final extremeGlass = glassTargetEnabled(
+      appearance,
+      GlassTarget.controls,
+    );
     ref.watch(tokenizerModeProvider);
     ref.listen<TokenizerSettings>(tokenizerModeProvider, (previous, next) {
       if (next.mode == TokenizerMode.ai) {

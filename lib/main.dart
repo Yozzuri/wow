@@ -29,6 +29,7 @@ class LangLearnApp extends ConsumerWidget {
       GlassQualityLevel.low => GlassQuality.minimal,
       GlassQualityLevel.medium => GlassQuality.standard,
       GlassQualityLevel.high || GlassQualityLevel.extreme => GlassQuality.premium,
+      GlassQualityLevel.custom => GlassQuality.standard,
     };
     final glassTheme = GlassThemeData(
       style: appearance.glassStyle == GlassStylePreset.clear
@@ -47,11 +48,13 @@ class LangLearnApp extends ConsumerWidget {
         Brightness.light,
         appearance.seedColor,
         translucent: appearance.hasBackground,
+        glass: appearance.glassEnabled,
       ),
       darkTheme: buildTheme(
         Brightness.dark,
         appearance.seedColor,
         translucent: appearance.hasBackground,
+        glass: appearance.glassEnabled,
       ),
       themeMode: appearance.themeMode,
       routerConfig: appRouter,

@@ -27,8 +27,7 @@ class AdaptiveAppBar extends ConsumerWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final appearance = ref.watch(appearanceProvider);
-    final useGlass = appearance.glassEnabled &&
-        appearance.glassQuality != GlassQualityLevel.low;
+    final useGlass = glassTargetEnabled(appearance, GlassTarget.appBar);
     if (!useGlass) {
       return AppBar(
         title: title,

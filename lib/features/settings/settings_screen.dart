@@ -568,6 +568,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         value: GlassQualityLevel.extreme,
                         label: Text('极高'),
                       ),
+                      ButtonSegment(
+                        value: GlassQualityLevel.custom,
+                        label: Text('自定义'),
+                      ),
                     ],
                     selected: {appearance.glassQuality},
                     onSelectionChanged: (selection) => ref
@@ -586,6 +590,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                       ),
                     ),
+                  if (appearance.glassQuality == GlassQualityLevel.custom) ...[
+                    const SizedBox(height: 8),
+                    for (final target in GlassTarget.values)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        title: Text(_glassTargetLabel(target)),
+                        value: appearance.glassCustomTargets.contains(target),
+                        onChanged: (value) {
+                          final next = {...appearance.glassCustomTargets};
+                          if (value) {
+                            next.add(target);
+                          } else {
+                            next.remove(target);
+                          }
+                          ref
+                              .read(appearanceProvider.notifier)
+                              .update(
+                                appearance.copyWith(glassCustomTargets: next),
+                              );
+                        },
+                      ),
+                  ],
                   const SizedBox(height: 16),
                   Text('风格', style: theme.textTheme.labelLarge),
                   const SizedBox(height: 8),
@@ -626,13 +653,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.info_outline),
                   title: const Text('LangLearn'),
-                  subtitle: const Text('版本 0.20.0'),
+                  subtitle: const Text('版本 0.20.1'),
                 ),
               ],
             ),
     );
   }
 }
+
+String _glassTargetLabel(GlassTarget target) => switch (target) {
+  GlassTarget.tabBar => '底部导航栏',
+  GlassTarget.appBar => 'AppBar',
+  GlassTarget.cards => '卡片',
+  GlassTarget.overlays => '弹窗与 Sheet',
+  GlassTarget.wordAnalysis => '单词解析',
+  GlassTarget.lyrics => '歌词页',
+  GlassTarget.videoSubtitles => '视频字幕区',
+  GlassTarget.controls => '控制区',
+  GlassTarget.selectedTab => 'Tab 选中项玻璃',
+};
 
 class _PlanSlider extends StatelessWidget {
   const _PlanSlider({

@@ -101,14 +101,22 @@ class AppShell extends ConsumerWidget {
       );
     }
 
+    final glassTabBar = glassTargetEnabled(appearance, GlassTarget.tabBar);
+    final glassSelected = glassTargetEnabled(
+      appearance,
+      GlassTarget.selectedTab,
+    );
     return Scaffold(
+      backgroundColor: appearance.glassEnabled ? Colors.transparent : null,
+      extendBody: appearance.glassEnabled,
       body: navigationShell,
-      bottomNavigationBar: appearance.glassEnabled
+      bottomNavigationBar: glassTabBar
           ? SafeArea(
               top: false,
               child: GlassTabBar.bottom(
                 selectedIndex: navigationShell.currentIndex,
                 onTabSelected: select,
+                indicatorColor: glassSelected ? Colors.transparent : null,
                 tabs: const [
                   GlassTab(
                     icon: Icon(Icons.explore_outlined),

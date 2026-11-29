@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../../core/ai/ai_settings.dart';
 import '../../core/ai/segmentation_service.dart';
 import '../../core/ai/word_analysis.dart';
+import '../../core/appearance/appearance_settings.dart';
 import '../../core/models/content_document.dart';
 import '../../core/text/tokenizer.dart';
 import '../../core/vocab/vocab_store.dart';
@@ -438,16 +440,26 @@ Future<void> showWordExplanation(
   ContentToken? token,
   String? sourceTitle,
 }) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  final glass = glassTargetEnabled(
+    container.read(appearanceProvider),
+    GlassTarget.wordAnalysis,
+  );
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (context) => WordExplanationSheet(
-      word: word,
-      sentence: sentence,
-      language: language,
-      token: token,
-      sourceTitle: sourceTitle,
-    ),
+    backgroundColor: glass ? Colors.transparent : null,
+    builder: (context) {
+      final sheet = WordExplanationSheet(
+        word: word,
+        sentence: sentence,
+        language: language,
+        token: token,
+        sourceTitle: sourceTitle,
+      );
+      if (!glass) return sheet;
+      return GlassContainer(quality: GlassQuality.premium, child: sheet);
+    },
   );
 }

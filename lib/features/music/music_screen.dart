@@ -7,11 +7,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:go_router/go_router.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import '../../app/adaptive_app_bar.dart';
 
 import '../../core/ai/ai_settings.dart';
+import '../../core/appearance/appearance_settings.dart';
 import '../../core/ai/subtitle_analyzer.dart';
 import '../../core/library/lyrics_store.dart';
 import '../../core/media/media_session_service.dart';
@@ -874,7 +876,7 @@ class _ImmersiveLyricsTabState extends ConsumerState<_ImmersiveLyricsTab> {
         ),
       );
     }
-    return _ImmersiveLyrics(
+    final content = _ImmersiveLyrics(
       document: _document!,
       title: widget.matched!.title,
       artist: widget.matched!.artist,
@@ -890,6 +892,15 @@ class _ImmersiveLyricsTabState extends ConsumerState<_ImmersiveLyricsTab> {
       onPhraseTap: _showPhrase,
       onWordTap: widget.onWordTap,
       onSeek: widget.onSeek,
+    );
+    final appearance = ref.watch(appearanceProvider);
+    if (!glassTargetEnabled(appearance, GlassTarget.lyrics)) {
+      return content;
+    }
+    return GlassContainer(
+      quality: GlassQuality.premium,
+      margin: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      child: content,
     );
   }
 }

@@ -1361,8 +1361,10 @@ class _VideoScreenState extends ConsumerState<VideoScreen>
   Widget build(BuildContext context) {
     final controller = _controller;
     final appearance = ref.watch(appearanceProvider);
-    final extremeGlass = appearance.glassEnabled &&
-        appearance.glassQuality == GlassQualityLevel.extreme;
+    final extremeGlass = glassTargetEnabled(
+      appearance,
+      GlassTarget.videoSubtitles,
+    );
     return Scaffold(
       appBar: AppBar(
         title: Text(

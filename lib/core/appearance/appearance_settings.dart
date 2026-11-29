@@ -6,9 +6,43 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-enum GlassQualityLevel { low, medium, high, extreme }
+enum GlassQualityLevel { low, medium, high, extreme, custom }
 
 enum GlassStylePreset { clear, liquid }
+
+enum GlassTarget {
+  tabBar,
+  appBar,
+  cards,
+  overlays,
+  wordAnalysis,
+  lyrics,
+  videoSubtitles,
+  controls,
+  selectedTab,
+}
+
+bool glassTargetEnabled(AppearanceSettings settings, GlassTarget target) {
+  if (!settings.glassEnabled) return false;
+  switch (settings.glassQuality) {
+    case GlassQualityLevel.low:
+      return target == GlassTarget.tabBar;
+    case GlassQualityLevel.medium:
+      return target == GlassTarget.tabBar ||
+          target == GlassTarget.appBar ||
+          target == GlassTarget.overlays;
+    case GlassQualityLevel.high:
+      return target == GlassTarget.tabBar ||
+          target == GlassTarget.appBar ||
+          target == GlassTarget.overlays ||
+          target == GlassTarget.cards ||
+          target == GlassTarget.selectedTab;
+    case GlassQualityLevel.extreme:
+      return true;
+    case GlassQualityLevel.custom:
+      return settings.glassCustomTargets.contains(target);
+  }
+}
 
 class AppearanceSettings {
   const AppearanceSettings({
@@ -21,6 +55,12 @@ class AppearanceSettings {
     this.glassQuality = GlassQualityLevel.low,
     this.glassStyle = GlassStylePreset.clear,
     this.glassMotionEnabled = false,
+    this.glassCustomTargets = const {
+      GlassTarget.tabBar,
+      GlassTarget.appBar,
+      GlassTarget.overlays,
+      GlassTarget.selectedTab,
+    },
   });
 
   final int seedColorValue;
@@ -32,6 +72,7 @@ class AppearanceSettings {
   final GlassQualityLevel glassQuality;
   final GlassStylePreset glassStyle;
   final bool glassMotionEnabled;
+  final Set<GlassTarget> glassCustomTargets;
 
   Color get seedColor => Color(seedColorValue);
   bool get hasBackground => (backgroundPath ?? '').isNotEmpty;
@@ -47,6 +88,7 @@ class AppearanceSettings {
     GlassQualityLevel? glassQuality,
     GlassStylePreset? glassStyle,
     bool? glassMotionEnabled,
+    Set<GlassTarget>? glassCustomTargets,
   }) => AppearanceSettings(
     seedColorValue: seedColorValue ?? this.seedColorValue,
     themeMode: themeMode ?? this.themeMode,
@@ -59,6 +101,7 @@ class AppearanceSettings {
     glassQuality: glassQuality ?? this.glassQuality,
     glassStyle: glassStyle ?? this.glassStyle,
     glassMotionEnabled: glassMotionEnabled ?? this.glassMotionEnabled,
+    glassCustomTargets: glassCustomTargets ?? this.glassCustomTargets,
   );
 
   Map<String, dynamic> toJson() => {
@@ -71,6 +114,7 @@ class AppearanceSettings {
     'glassQuality': glassQuality.name,
     'glassStyle': glassStyle.name,
     'glassMotionEnabled': glassMotionEnabled,
+    'glassCustomTargets': glassCustomTargets.map((e) => e.name).toList(),
   };
 
   factory AppearanceSettings.fromJson(Map<String, dynamic> json) {
@@ -94,6 +138,19 @@ class AppearanceSettings {
         orElse: () => GlassStylePreset.clear,
       ),
       glassMotionEnabled: json['glassMotionEnabled'] as bool? ?? false,
+      glassCustomTargets: ((json['glassCustomTargets'] as List?)
+                  ?.whereType<String>()
+                  .map((name) => GlassTarget.values.firstWhere(
+                        (value) => value.name == name,
+                        orElse: () => GlassTarget.tabBar,
+                      ))
+                  .toSet()) ??
+          const {
+            GlassTarget.tabBar,
+            GlassTarget.appBar,
+            GlassTarget.overlays,
+            GlassTarget.selectedTab,
+          },
     );
   }
 }

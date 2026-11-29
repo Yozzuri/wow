@@ -1,7 +1,7 @@
 name: langlearn
 description: "Language learning app: video, subtitles, vocabulary, grammar, music lyrics."
 publish_to: 'none'
-version: 0.20.0+37
+version: 0.20.1+38
 
 environment:
   sdk: ^3.13.0

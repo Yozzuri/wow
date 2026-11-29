@@ -22,9 +22,7 @@ class ModuleCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final appearance = ref.watch(appearanceProvider);
-    final useGlass = appearance.glassEnabled &&
-        (appearance.glassQuality == GlassQualityLevel.high ||
-            appearance.glassQuality == GlassQualityLevel.extreme);
+    final useGlass = glassTargetEnabled(appearance, GlassTarget.cards);
     final content = InkWell(
       onTap: onTap,
       child: Padding(

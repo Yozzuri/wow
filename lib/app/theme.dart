@@ -4,6 +4,7 @@ ThemeData buildTheme(
   Brightness brightness,
   Color seedColor, {
   bool translucent = false,
+  bool glass = false,
 }) {
   final scheme = ColorScheme.fromSeed(
     seedColor: seedColor,
@@ -13,7 +14,9 @@ ThemeData buildTheme(
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
-    scaffoldBackgroundColor: translucent
+    scaffoldBackgroundColor: glass
+        ? Colors.transparent
+        : translucent
         ? surface.withValues(alpha: 0.55)
         : surface,
     appBarTheme: AppBarTheme(
