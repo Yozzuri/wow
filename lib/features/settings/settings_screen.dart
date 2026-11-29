@@ -21,6 +21,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _baseUrlController = TextEditingController();
   final _modelController = TextEditingController();
   final _apiKeyController = TextEditingController();
+  final _maxTokensController = TextEditingController();
   bool _obscureKey = true;
   bool _testing = false;
   bool _loaded = false;
@@ -36,6 +37,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _baseUrlController.text = config.baseUrl;
         _modelController.text = config.model;
         _apiKeyController.text = config.apiKey;
+        _maxTokensController.text = config.maxOutputTokens.toString();
         _loaded = true;
       });
     });
@@ -46,14 +48,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _baseUrlController.dispose();
     _modelController.dispose();
     _apiKeyController.dispose();
+    _maxTokensController.dispose();
     super.dispose();
   }
 
-  AiConfig get _currentConfig => AiConfig(
-    baseUrl: _baseUrlController.text.trim(),
-    model: _modelController.text.trim(),
-    apiKey: _apiKeyController.text.trim(),
-  );
+  AiConfig get _currentConfig {
+    final maxTokens =
+        int.tryParse(_maxTokensController.text.trim()) ?? 4096;
+    return AiConfig(
+      baseUrl: _baseUrlController.text.trim(),
+      model: _modelController.text.trim(),
+      apiKey: _apiKeyController.text.trim(),
+      maxOutputTokens: maxTokens.clamp(2048, 1000000),
+    );
+  }
 
   Future<void> _save({bool showSnackBar = true}) async {
     await ref.read(aiSettingsStoreProvider).save(_currentConfig);
@@ -194,6 +202,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   decoration: const InputDecoration(
                     labelText: '模型',
                     hintText: 'gpt-4o-mini',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _maxTokensController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: '最大输出 Tokens',
+                    helperText: '2048 - 1000000',
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -456,7 +473,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.info_outline),
                   title: const Text('LangLearn'),
-                  subtitle: const Text('版本 0.18.2'),
+                  subtitle: const Text('版本 0.18.3'),
                 ),
               ],
             ),

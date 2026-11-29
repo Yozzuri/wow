@@ -36,7 +36,6 @@ class AiClient {
           'content': 'Reply with the single word: ok',
         },
       ],
-      maxTokens: 8,
     );
     return content.isEmpty ? 'ok' : content;
   }
@@ -62,7 +61,6 @@ class AiClient {
               'Language: $language\nTarget word: $word\nSentence: $sentence',
         },
       ],
-      maxTokens: 400,
     );
   }
 
@@ -84,7 +82,6 @@ class AiClient {
           'content': 'Source language: $language\n$joined',
         },
       ],
-      maxTokens: 1500,
     );
   }
 
@@ -107,7 +104,6 @@ class AiClient {
           'content': 'Language: $language\nSentence: $sentence',
         },
       ],
-      maxTokens: 600,
     );
   }
 
@@ -126,19 +122,18 @@ class AiClient {
         },
         {'role': 'user', 'content': text},
       ],
-      maxTokens: 3000,
     );
   }
 
   Future<String> chat({
     required List<Map<String, String>> messages,
     int maxTokens = 1200,
-  }) => _complete(messages: messages, maxTokens: maxTokens);
+  }) => _complete(messages: messages);
 
   Future<String> _complete({
     required List<Map<String, String>> messages,
-    int maxTokens = 400,
-  }) async {    if (!config.isConfigured) {
+  }) async {
+    if (!config.isConfigured) {
       throw AiException('请先在设置中配置 AI 接口地址和 API Key');
     }
     final response = await _client
@@ -149,7 +144,7 @@ class AiClient {
             'model': config.model,
             'messages': messages,
             'temperature': 0.2,
-            'max_tokens': maxTokens,
+            'max_tokens': config.maxOutputTokens.clamp(2048, 1000000),
           }),
         )
         .timeout(const Duration(seconds: 60));

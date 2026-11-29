@@ -8,11 +8,13 @@ class AiConfig {
     this.baseUrl = 'https://api.openai.com/v1',
     this.model = 'gpt-4o-mini',
     this.apiKey = '',
+    this.maxOutputTokens = 4096,
   });
 
   final String baseUrl;
   final String model;
   final String apiKey;
+  final int maxOutputTokens;
 
   bool get isConfigured => baseUrl.trim().isNotEmpty && apiKey.trim().isNotEmpty;
 
@@ -21,23 +23,31 @@ class AiConfig {
     '',
   );
 
-  AiConfig copyWith({String? baseUrl, String? model, String? apiKey}) =>
+  AiConfig copyWith({
+    String? baseUrl,
+    String? model,
+    String? apiKey,
+    int? maxOutputTokens,
+  }) =>
       AiConfig(
         baseUrl: baseUrl ?? this.baseUrl,
         model: model ?? this.model,
         apiKey: apiKey ?? this.apiKey,
+        maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       );
 
   Map<String, dynamic> toJson() => {
     'baseUrl': baseUrl,
     'model': model,
     'apiKey': apiKey,
+    'maxOutputTokens': maxOutputTokens,
   };
 
   factory AiConfig.fromJson(Map<String, dynamic> json) => AiConfig(
     baseUrl: json['baseUrl'] as String? ?? '',
     model: json['model'] as String? ?? '',
     apiKey: json['apiKey'] as String? ?? '',
+    maxOutputTokens: (json['maxOutputTokens'] as num?)?.toInt() ?? 4096,
   );
 }
 
