@@ -23,6 +23,12 @@ class OfflineTranscriptionException implements Exception {
 class OfflineModelManager {
   const OfflineModelManager();
 
+  static const Map<String, int> modelSizes = {
+    'en': 70898967,
+    'zh': 68292271,
+    'ja': 72114806,
+  };
+
   static const _voskModels = <String, ({String name, String url, int size})>{
     'en': (
       name: 'vosk-model-small-en-us-0.15',
@@ -121,6 +127,72 @@ class OfflineModelManager {
       baseReceived += file.size;
     }
     return target;
+  }
+
+  Future<bool> isVoskModelReady(String language) async {
+    final description = _voskModels[language];
+    if (description == null) {
+      return false;
+    }
+    final root = await _modelsRoot();
+    return Directory('${root.path}/vosk/${description.name}/conf').exists();
+  }
+
+  Future<bool> isMoonshineReady() async {
+    final root = await _modelsRoot();
+    final dir = Directory('${root.path}/moonshine-tiny-ja');
+    for (final file in _moonshineFiles) {
+      final current = File('${dir.path}/${file.name}');
+      if (!await current.exists() || await current.length() != file.size) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<int> storedBytes(String language) async {
+    final root = await _modelsRoot();
+    if (language == 'ja') {
+      return _directoryBytes(Directory('${root.path}/moonshine-tiny-ja'));
+    }
+    final description = _voskModels[language];
+    if (description == null) {
+      return 0;
+    }
+    return _directoryBytes(Directory('${root.path}/vosk/${description.name}'));
+  }
+
+  Future<void> deleteVoskModel(String language) async {
+    final description = _voskModels[language];
+    if (description == null) {
+      return;
+    }
+    final root = await _modelsRoot();
+    final dir = Directory('${root.path}/vosk/${description.name}');
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
+    }
+  }
+
+  Future<void> deleteMoonshineModel() async {
+    final root = await _modelsRoot();
+    final dir = Directory('${root.path}/moonshine-tiny-ja');
+    if (await dir.exists()) {
+      await dir.delete(recursive: true);
+    }
+  }
+
+  Future<int> _directoryBytes(Directory dir) async {
+    if (!await dir.exists()) {
+      return 0;
+    }
+    var total = 0;
+    await for (final entity in dir.list(recursive: true)) {
+      if (entity is File) {
+        total += await entity.length();
+      }
+    }
+    return total;
   }
 
   Future<void> _download(

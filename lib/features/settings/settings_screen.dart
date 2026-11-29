@@ -7,6 +7,7 @@ import '../../core/ai/ai_settings.dart';
 import '../../core/appearance/appearance_settings.dart';
 import '../../core/text/tokenizer_settings.dart';
 import '../../core/video/online_video_settings.dart';
+import 'offline_models_section.dart';
 import '../../core/vocab/learning_plan.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -355,6 +356,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: 24),
                 const Divider(),
                 const SizedBox(height: 12),
+                const OfflineModelsSection(),
+                const SizedBox(height: 24),
+                const Divider(),
+                const SizedBox(height: 12),
                 Text('外观与背景', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 12),
                 Text('主题色', style: theme.textTheme.labelLarge),
@@ -479,7 +484,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.info_outline),
                   title: const Text('LangLearn'),
-                  subtitle: const Text('版本 0.16.1 · 实战 / 学习 / 挑战 / 设置'),
+                  subtitle: const Text('版本 0.17.0 · 实战 / 学习 / 挑战 / 设置'),
                 ),
               ],
             ),
